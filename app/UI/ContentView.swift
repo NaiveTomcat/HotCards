@@ -26,6 +26,13 @@ struct ShareSheet: UIViewControllerRepresentable {
 
 // MARK: - Credits Sheet
 
+struct CreditLink: Identifiable {
+    let label: String
+    let icon: String
+    let url: String
+    var id: String { url }
+}
+
 struct CreditsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -53,7 +60,7 @@ struct CreditsSheet: View {
     @ViewBuilder
     private var creditsContent: some View {
         VStack(spacing: 20) {
-            // Header Brand
+            // Header
             VStack(spacing: 8) {
                 Image(systemName: "creditcard.circle.fill")
                     .font(.system(size: 64))
@@ -62,12 +69,6 @@ struct CreditsSheet: View {
                 Text("HotCards")
                     .font(.title2.bold())
 
-                Link(destination: URL(string: "https://naivetomcat.cn")!) {
-                    Text("by NaiveTomcat")
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
-                }
-
                 Text("Apple Wallet skins, passcode themes and wallpapers through the hotd0g sandbox escape")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -75,56 +76,66 @@ struct CreditsSheet: View {
             }
             .padding(.top, 10)
 
-            VStack(alignment: .leading, spacing: 14) {
-                // The sandbox escape every file operation in this app goes through.
-                creditCard(
-                    role: "hotd0g · Sandbox Escape",
-                    roleIcon: "bolt.shield.fill",
-                    roleColor: .orange,
-                    name: "Simon Münch",
-                    handle: "@lostfnm",
-                    summary: "The iOS 15.0 – 27.3 sandbox escape that gives this app its file access.",
-                    github: "https://github.com/lostfnm/hotd0g",
-                    isPrimary: true
-                )
-
-                creditCard(
-                    role: "WQFiles · hotd0g Integration",
-                    roleIcon: "folder.badge.gearshape.fill",
-                    roleColor: .teal,
-                    name: "kolbicz",
-                    handle: "@kolbicz",
-                    summary: "The production port of hotd0g this app's access layer is derived from.",
-                    github: "https://github.com/kolbicz/WQFiles",
-                    isPrimary: false
-                )
-
-                creditCard(
-                    role: "AirCard-iOS · Wallet, Passcode & Wallpapers",
-                    roleIcon: "creditcard.fill",
-                    roleColor: .blue,
-                    name: "mak5er",
-                    handle: "@mak5er",
-                    summary: "The three features are ported from AirCard-iOS, whose base IPA is by merybist.",
-                    github: "https://github.com/Mak5er/AirCard-iOS",
-                    isPrimary: false
-                )
-
-                // Smaller acknowledgments
-                VStack(alignment: .leading, spacing: 12) {
-                    acknowledgment(icon: "lock.shield.fill", color: .purple, title: "Passcode Themes",
-                                   detail: ".passthm standard (Cowabunga / Nugget)")
-                    Divider()
-                    acknowledgment(icon: "bolt.fill", color: .yellow, title: "NeoSpring & PosterBoard",
-                                   detail: "SpringBoard reload & .tendies wallpapers (@neonmodder123, @skadz108, @rooootdev)")
-                    Divider()
-                    acknowledgment(icon: "archivebox.fill", color: .green, title: "ZIPFoundation",
-                                   detail: "Archive reading and writing, by weichsel")
+            // The author, with the largest links on the page.
+            VStack(spacing: 12) {
+                Link(destination: URL(string: "https://naivetomcat.cn")!) {
+                    Text("NaiveTomcat")
+                        .font(.title3.bold())
                 }
-                .padding(14)
-                .background(Color(uiColor: .tertiarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+
+                Text("Author of HotCards")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 12) {
+                    authorLink(label: "GitHub", icon: "link", url: "https://github.com/NaiveTomcat")
+                    authorLink(label: "X", icon: "bubble.left.and.bubble.right.fill", url: "https://x.com/NaiveTomcat")
+                }
             }
+            .frame(maxWidth: .infinity)
+            .padding(16)
+            .background(Color.blue.opacity(0.12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.blue.opacity(0.55), lineWidth: 1.5)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal)
+
+            // Upstream projects, as a compact list.
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Built on")
+                    .font(.caption.bold().uppercaseSmallCaps())
+                    .foregroundStyle(.secondary)
+
+                upstreamRow(project: "hotd0g", author: "Simon Münch (@lostfnm)", role: "Sandbox escape", links: [
+                    CreditLink(label: "GitHub", icon: "link", url: "https://github.com/lostfnm/hotd0g"),
+                ])
+                Divider()
+                upstreamRow(project: "WQFiles", author: "kolbicz", role: "hotd0g integration", links: [
+                    CreditLink(label: "GitHub", icon: "link", url: "https://github.com/kolbicz/WQFiles"),
+                ])
+                Divider()
+                upstreamRow(project: "AirCard-iOS", author: "mak5er", role: "Lead & core developer", links: [
+                    CreditLink(label: "GitHub", icon: "link", url: "https://github.com/mak5er"),
+                ])
+                Divider()
+                upstreamRow(project: "AirCard-iOS", author: "merybist", role: "Base IPA developer", links: [
+                    CreditLink(label: "GitHub", icon: "link", url: "https://github.com/merybist"),
+                ])
+                Divider()
+                acknowledgment(icon: "lock.shield.fill", color: .purple, title: "Passcode Themes",
+                               detail: ".passthm standard (Cowabunga / Nugget)")
+                Divider()
+                acknowledgment(icon: "bolt.fill", color: .yellow, title: "NeoSpring & PosterBoard",
+                               detail: "SpringBoard reload & .tendies wallpapers (@neonmodder123, @skadz108, @rooootdev)")
+                Divider()
+                acknowledgment(icon: "archivebox.fill", color: .green, title: "ZIPFoundation",
+                               detail: "Archive reading and writing, by weichsel")
+            }
+            .padding(14)
+            .background(Color(uiColor: .tertiarySystemBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal)
 
             Spacer(minLength: 20)
@@ -132,55 +143,61 @@ struct CreditsSheet: View {
         .padding(.vertical)
     }
 
-    private func creditCard(role: String, roleIcon: String, roleColor: Color, name: String, handle: String,
-                            summary: String, github: String, isPrimary: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(role, systemImage: roleIcon)
-                .font(.caption.bold().uppercaseSmallCaps())
-                .foregroundStyle(roleColor)
+    private func authorLink(label: String, icon: String, url: String) -> some View {
+        Link(destination: URL(string: url)!) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                Text(label)
+            }
+            .font(.subheadline.bold())
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.borderedProminent)
+    }
 
-            HStack(spacing: 8) {
-                Text(name)
-                    .font(isPrimary ? .title3.bold() : .headline.bold())
-                Text(handle)
-                    .font(.subheadline)
+    private func upstreamRow(project: String, author: String, role: String, links: [CreditLink]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(project)
+                    .font(.footnote.bold())
+                Text(author)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
                 Spacer()
-                Link(destination: URL(string: github)!) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "link")
-                        Text("GitHub")
-                    }
-                    .font(.caption.bold())
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
 
-            Text(summary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(role)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                ForEach(links) { link in
+                    Link(destination: URL(string: link.url)!) {
+                        HStack(spacing: 3) {
+                            Image(systemName: link.icon)
+                            Text(link.label)
+                        }
+                        .font(.caption2.bold())
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(isPrimary ? roleColor.opacity(0.12) : Color(uiColor: .secondarySystemBackground))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(isPrimary ? roleColor.opacity(0.55) : Color.clear, lineWidth: 1.5)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 14))
     }
 
     private func acknowledgment(icon: String, color: Color, title: String, detail: String) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Image(systemName: icon)
-                .font(.title3)
+                .font(.footnote)
                 .foregroundStyle(color)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.subheadline.bold())
+                    .font(.footnote.bold())
                 Text(detail)
-                    .font(.caption)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
