@@ -9,7 +9,7 @@
 
 ## 署名
 
-HotCards 由 NaiveTomcat 编写，© 2026 NaiveTomcat，以 GPL-3.0-or-later 发布。上游项目的作者与许可见 [NOTICE](NOTICE)。
+HotCards 由 [NaiveTomcat](https://naivetomcat.cn) 编写，© 2026 NaiveTomcat，以 GPL-3.0-or-later 发布。上游项目的作者与许可见 [NOTICE](NOTICE)。
 
 ## 图标
 

@@ -62,9 +62,11 @@ struct CreditsSheet: View {
                 Text("HotCards")
                     .font(.title2.bold())
 
-                Text("by NaiveTomcat")
-                    .font(.caption.bold())
-                    .foregroundStyle(.secondary)
+                Link(destination: URL(string: "https://naivetomcat.cn")!) {
+                    Text("by NaiveTomcat")
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                }
 
                 Text("Apple Wallet skins, passcode themes and wallpapers through the hotd0g sandbox escape")
                     .font(.caption)
@@ -74,159 +76,50 @@ struct CreditsSheet: View {
             .padding(.top, 10)
 
             VStack(alignment: .leading, spacing: 14) {
-                // mak5er (Lead & Core Developer)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label("AirCard-iOS · Lead & Core Developer", systemImage: "crown.fill")
-                            .font(.caption.bold().uppercaseSmallCaps())
-                            .foregroundStyle(.orange)
-                        Spacer()
-                        Text("Chief")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.orange.opacity(0.15))
-                            .foregroundStyle(.orange)
-                            .clipShape(Capsule())
-                    }
+                // The sandbox escape every file operation in this app goes through.
+                creditCard(
+                    role: "hotd0g · Sandbox Escape",
+                    roleIcon: "bolt.shield.fill",
+                    roleColor: .orange,
+                    name: "Simon Münch",
+                    handle: "@lostfnm",
+                    summary: "The iOS 15.0 – 27.3 sandbox escape that gives this app its file access.",
+                    github: "https://github.com/lostfnm/hotd0g",
+                    isPrimary: true
+                )
 
-                    HStack(spacing: 8) {
-                        Text("@mak5er")
-                            .font(.headline.bold())
+                creditCard(
+                    role: "WQFiles · hotd0g Integration",
+                    roleIcon: "folder.badge.gearshape.fill",
+                    roleColor: .teal,
+                    name: "kolbicz",
+                    handle: "@kolbicz",
+                    summary: "The production port of hotd0g this app's access layer is derived from.",
+                    github: "https://github.com/kolbicz/WQFiles",
+                    isPrimary: false
+                )
 
-                        Spacer()
+                creditCard(
+                    role: "AirCard-iOS · Wallet, Passcode & Wallpapers",
+                    roleIcon: "creditcard.fill",
+                    roleColor: .blue,
+                    name: "mak5er",
+                    handle: "@mak5er",
+                    summary: "The three features are ported from AirCard-iOS, whose base IPA is by merybist.",
+                    github: "https://github.com/Mak5er/AirCard-iOS",
+                    isPrimary: false
+                )
 
-                        Link(destination: URL(string: "https://github.com/mak5er")!) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "link")
-                                Text("GitHub")
-                            }
-                            .font(.caption.bold())
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Link(destination: URL(string: "https://x.com/mak5er")!) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "bubble.left.and.bubble.right.fill")
-                                Text("Twitter / X")
-                            }
-                            .font(.caption.bold())
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                }
-                .padding(14)
-                .background(Color(uiColor: .secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-
-                // merybist (Base IPA Developer)
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Label("AirCard-iOS · Base IPA Developer", systemImage: "hammer.fill")
-                            .font(.caption.bold().uppercaseSmallCaps())
-                            .foregroundStyle(.blue)
-                        Spacer()
-                        Text("Base")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.blue.opacity(0.15))
-                            .foregroundStyle(.blue)
-                            .clipShape(Capsule())
-                    }
-
-                    HStack(spacing: 8) {
-                        Text("@merybist")
-                            .font(.headline.bold())
-
-                        Spacer()
-
-                        Link(destination: URL(string: "https://github.com/merybist")!) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "link")
-                                Text("GitHub")
-                            }
-                            .font(.caption.bold())
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-
-                        Link(destination: URL(string: "https://x.com/merybist")!) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "bubble.left.and.bubble.right.fill")
-                                Text("Twitter / X")
-                            }
-                            .font(.caption.bold())
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-                }
-                .padding(14)
-                .background(Color(uiColor: .secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
-
-                // Technology acknowledgments
+                // Smaller acknowledgments
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "bolt.shield.fill")
-                            .font(.title3)
-                            .foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Core Exploit")
-                                .font(.subheadline.bold())
-                            Text("hotd0g by @lostfnm (siriactionsd bookmark resolve)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
+                    acknowledgment(icon: "lock.shield.fill", color: .purple, title: "Passcode Themes",
+                                   detail: ".passthm standard (Cowabunga / Nugget)")
                     Divider()
-
-                    HStack(spacing: 12) {
-                        Image(systemName: "folder.badge.gearshape.fill")
-                            .font(.title3)
-                            .foregroundStyle(.teal)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("File Access Port")
-                                .font(.subheadline.bold())
-                            Text("WQFiles by @kolbicz (hotd0g integration)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
+                    acknowledgment(icon: "bolt.fill", color: .yellow, title: "NeoSpring & PosterBoard",
+                                   detail: "SpringBoard reload & .tendies wallpapers (@neonmodder123, @skadz108, @rooootdev)")
                     Divider()
-
-                    HStack(spacing: 12) {
-                        Image(systemName: "lock.shield.fill")
-                            .font(.title3)
-                            .foregroundStyle(.purple)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Passcode Themes")
-                                .font(.subheadline.bold())
-                            Text(".passthm standard (Cowabunga / Nugget)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Divider()
-
-                    HStack(spacing: 12) {
-                        Image(systemName: "bolt.fill")
-                            .font(.title3)
-                            .foregroundStyle(.yellow)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("NeoSpring & PosterBoard")
-                                .font(.subheadline.bold())
-                            Text("SpringBoard reload & .tendies wallpapers (@neonmodder123, @skadz108, @rooootdev)")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    acknowledgment(icon: "archivebox.fill", color: .green, title: "ZIPFoundation",
+                                   detail: "Archive reading and writing, by weichsel")
                 }
                 .padding(14)
                 .background(Color(uiColor: .tertiarySystemBackground))
@@ -237,6 +130,60 @@ struct CreditsSheet: View {
             Spacer(minLength: 20)
         }
         .padding(.vertical)
+    }
+
+    private func creditCard(role: String, roleIcon: String, roleColor: Color, name: String, handle: String,
+                            summary: String, github: String, isPrimary: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(role, systemImage: roleIcon)
+                .font(.caption.bold().uppercaseSmallCaps())
+                .foregroundStyle(roleColor)
+
+            HStack(spacing: 8) {
+                Text(name)
+                    .font(isPrimary ? .title3.bold() : .headline.bold())
+                Text(handle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Link(destination: URL(string: github)!) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "link")
+                        Text("GitHub")
+                    }
+                    .font(.caption.bold())
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Text(summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(isPrimary ? roleColor.opacity(0.12) : Color(uiColor: .secondarySystemBackground))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(isPrimary ? roleColor.opacity(0.55) : Color.clear, lineWidth: 1.5)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func acknowledgment(icon: String, color: Color, title: String, detail: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.bold())
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
