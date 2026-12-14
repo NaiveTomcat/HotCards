@@ -115,7 +115,7 @@ NSString *HDStatus(void)
 {
     NSRecursiveLock *lock = HDLock();
     [lock lock];
-    NSString *status = [gStatus copy] ?: @"unknown";
+    NSString *status = [gStatus copy] ?: NSLocalizedString(@"not probed yet", nil);
     [lock unlock];
     return status;
 }
@@ -793,7 +793,7 @@ static BOOL HDCarrier(NSData **outBM, NSString **outBlob)
     }
     BOOL ok = bm.length && blob.length;
     if (!ok) {
-        NSString *reason = @"no FileProvider carrier; choose a folder under On My iPhone";
+        NSString *reason = NSLocalizedString(@"no FileProvider carrier; choose a folder under On My iPhone", nil);
         HDLog(@"%@", reason);
         HDSetStatus(reason);
     } else if (outBM && outBlob) {
@@ -851,7 +851,7 @@ void HDReset(void)
     gCarrierSearched = NO;
     gLastCarrierAttempt = 0;
     [gFailedPaths removeAllObjects];
-    gStatus = @"reset; not probed yet";
+    gStatus = nil;
     [lock unlock];
 }
 
@@ -913,9 +913,9 @@ static NSString *HDIdentityProblem(void)
                         : signing.length ? @"the signing identifier" : @"neither application-identifier nor signing identifier",
            installed);
     if (!seen.length)
-        return @"The Siri Shortcuts service only answers apps it can identify, and this app's signature has neither an application-identifier nor a signing identifier. Sign it again with another tool.";
+        return NSLocalizedString(@"The Siri Shortcuts service only answers apps it can identify, and this app's signature has neither an application-identifier nor a signing identifier. Sign it again with another tool.", nil);
     if (installed.length && ![seen isEqualToString:installed])
-        return [NSString stringWithFormat:@"The Siri Shortcuts service only answers installed apps. It identifies this app by its signature as \"%@\", but the app is installed as \"%@\". Sign it again so that the application-identifier matches the bundle ID.", seen, installed];
+        return [NSString stringWithFormat:NSLocalizedString(@"The Siri Shortcuts service only answers installed apps. It identifies this app by its signature as \"%@\", but the app is installed as \"%@\". Sign it again so that the application-identifier matches the bundle ID.", nil), seen, installed];
     return nil;
 }
 
@@ -1051,7 +1051,7 @@ static BOOL HDConnectInternal(NSString **outError)
     NSString *tmp = NSTemporaryDirectory() ?: NSHomeDirectory();
     NSData *selfBM = nil;
     if (!HDBookmarkFor(tmp, &selfBM, NULL) || !selfBM.length) {
-        HDSetStatus(@"connection failed: could not bookmark the app's own folder");
+        HDSetStatus(NSLocalizedString(@"connection failed: could not bookmark the app's own folder", nil));
         if (outError) *outError = @"self bookmark failed";
         return NO;
     }
@@ -1079,8 +1079,8 @@ static BOOL HDConnectInternal(NSString **outError)
                             error ?: @"VoiceShortcuts XPC failed", hasSiri ? 1 : 0, hasDev ? 1 : 0,
                             hasProto ? 1 : 0, mach];
         HDLog(@"VoiceShortcuts XPC %@", detail);
-        HDSetStatus(identity ? [NSString stringWithFormat:@"connection failed: %@ — %@", detail, identity]
-                             : [@"connection failed: " stringByAppendingString:detail]);
+        HDSetStatus(identity ? [NSString stringWithFormat:NSLocalizedString(@"connection failed: %@ — %@", nil), detail, identity]
+                             : [NSString stringWithFormat:NSLocalizedString(@"connection failed: %@", nil), detail]);
         if (outError) *outError = identity ? [NSString stringWithFormat:@"%@ — %@", detail, identity] : detail;
         [lock lock];
         gLastConnectFailure = CFAbsoluteTimeGetCurrent();
@@ -1096,7 +1096,7 @@ static BOOL HDConnectInternal(NSString **outError)
     gLastConnectFailure = 0;
     [lock unlock];
     HDLog(@"connected to VoiceShortcuts");
-    HDSetStatus(@"connected to the Siri Shortcuts service");
+    HDSetStatus(NSLocalizedString(@"connected to the Siri Shortcuts service", nil));
     return YES;
 }
 
@@ -1200,7 +1200,7 @@ static BOOL HDResolveBookmark(NSData *bm, NSString **outPath, NSData **outScope,
         gLastConnectFailure = CFAbsoluteTimeGetCurrent();
         [lock unlock];
         [connection invalidate];
-        HDSetStatus([@"connection lost: " stringByAppendingString:reason]);
+        HDSetStatus([NSString stringWithFormat:NSLocalizedString(@"connection lost: %@", nil), reason]);
         if (outError) *outError = timedOut ? @"resolveBookmarkData got no reply" : reason;
         return NO;
     }
@@ -1462,15 +1462,15 @@ int64_t HDGrant(NSString *path, NSString **error)
     if (handle < 0) handle = HDTryPlain(canonical, &plainError);
 
     if (handle >= 0) {
-        HDSetStatus([NSString stringWithFormat:@"active (%@)", canonical.lastPathComponent ?: canonical]);
+        HDSetStatus([NSString stringWithFormat:NSLocalizedString(@"active (%@)", nil), canonical.lastPathComponent ?: canonical]);
         HDLog(@"granted %@%@", canonical, carrier ? @"" : @" (plain bookmark, no carrier)");
         return handle;
     }
     HDNoteFailure(canonical);
-    NSString *detail = [NSString stringWithFormat:@"grant failed for %@ (photos=%@, fid=%@, plain=%@)",
+    NSString *detail = [NSString stringWithFormat:NSLocalizedString(@"grant failed for %@ (photos=%@, fid=%@, plain=%@)", nil),
                         canonical, photosError ?: @"skip", fidError ?: @"skip", plainError ?: @"skip"];
     if (!carrier) {
-        HDSetStatus(@"no FileProvider carrier, and the plain bookmark route is refused on this iOS version; choose a folder under On My iPhone");
+        HDSetStatus(NSLocalizedString(@"no FileProvider carrier, and the plain bookmark route is refused on this iOS version; choose a folder under On My iPhone", nil));
     } else {
         HDSetStatus(detail);
     }

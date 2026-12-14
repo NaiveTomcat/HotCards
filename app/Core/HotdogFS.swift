@@ -18,11 +18,11 @@ enum HotdogError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unsupportedPath(let path):
-            return "\(path) is outside the roots hotd0g reaches."
+            return localized("%@ is outside the roots hotd0g reaches.", path)
         case .grantFailed(let path, let detail):
-            return "No access to \(path): \(detail)"
+            return localized("No access to %@: %@", path, detail)
         case .io(let path, let operation, let code, let message):
-            return "\(operation) \(path) failed: \(message) (errno \(code))"
+            return localized("%@ %@ failed: %@ (errno %lld)", operation, path, message, Int(code))
         }
     }
 
@@ -136,7 +136,7 @@ final class HotdogFS {
             } catch let retry as HotdogError {
                 throw HotdogError.io(path: Self.canonical(path), operation: operation,
                                      code: retry.isPermissionDenied ? EACCES : 0,
-                                     message: "\(retry.localizedDescription); a grant on \(parent) did not help")
+                                     message: localized("%@; a grant on %@ did not help", retry.localizedDescription, parent))
             }
         }
     }
@@ -170,7 +170,7 @@ final class HotdogFS {
     /// The children of a directory, directories first, then by name.
     func list(_ path: String) throws -> [HotdogEntry] {
         let dir = Self.canonical(path)
-        return try withAccess(dir, operation: "listing") {
+        return try withAccess(dir, operation: localized("listing")) {
             let names: [String]
             do {
                 names = try FileManager.default.contentsOfDirectory(atPath: dir)
@@ -198,7 +198,7 @@ final class HotdogFS {
 
     func read(_ path: String) throws -> Data {
         let file = Self.canonical(path)
-        return try withAccess(file, operation: "reading") {
+        return try withAccess(file, operation: localized("reading")) {
             do {
                 return try Data(contentsOf: URL(fileURLWithPath: file))
             } catch {
@@ -211,7 +211,7 @@ final class HotdogFS {
     /// flags; a new file is created with mode 0644.
     func write(_ path: String, data: Data) throws {
         let file = Self.canonical(path)
-        try withAccess(file, operation: "writing") {
+        try withAccess(file, operation: localized("writing")) {
             let fd = open(file, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o644)
             guard fd >= 0 else {
                 throw HotdogError.io(path: file, operation: "writing", code: errno,
@@ -246,7 +246,7 @@ final class HotdogFS {
 
     func createDirectory(_ path: String) throws {
         let dir = Self.canonical(path)
-        try withAccess(dir, operation: "creating") {
+        try withAccess(dir, operation: localized("creating")) {
             do {
                 try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             } catch {
@@ -257,7 +257,7 @@ final class HotdogFS {
 
     func remove(_ path: String) throws {
         let target = Self.canonical(path)
-        try withAccess(target, operation: "removing") {
+        try withAccess(target, operation: localized("removing")) {
             do {
                 try FileManager.default.removeItem(atPath: target)
             } catch {
@@ -271,18 +271,18 @@ final class HotdogFS {
     func copyTree(from source: URL, to destination: String) throws {
         let target = Self.canonical(destination)
         try createDirectory(target)
-        try withAccess(target, operation: "copying into") {
+        try withAccess(target, operation: localized("copying into")) {
             let manager = FileManager.default
             var isDir: ObjCBool = false
             guard manager.fileExists(atPath: source.path, isDirectory: &isDir) else {
-                throw HotdogError.io(path: source.path, operation: "copying from", code: ENOENT,
-                                     message: "source does not exist")
+                throw HotdogError.io(path: source.path, operation: localized("copying from"), code: ENOENT,
+                                     message: localized("source does not exist"))
             }
             let items: [String]
             do {
                 items = isDir.boolValue ? try manager.contentsOfDirectory(atPath: source.path) : [source.lastPathComponent]
             } catch {
-                throw Self.posixError(error, path: source.path, operation: "copying from")
+                throw Self.posixError(error, path: source.path, operation: localized("copying from"))
             }
             for item in items {
                 let from = isDir.boolValue ? source.appendingPathComponent(item) : source
@@ -291,13 +291,13 @@ final class HotdogFS {
                     do {
                         try manager.removeItem(atPath: to)
                     } catch {
-                        throw Self.posixError(error, path: to, operation: "replacing")
+                        throw Self.posixError(error, path: to, operation: localized("replacing"))
                     }
                 }
                 do {
                     try manager.copyItem(atPath: from.path, toPath: to)
                 } catch {
-                    throw Self.posixError(error, path: to, operation: "copying")
+                    throw Self.posixError(error, path: to, operation: localized("copying"))
                 }
             }
         }

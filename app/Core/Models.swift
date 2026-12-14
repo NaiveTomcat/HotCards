@@ -51,9 +51,10 @@ struct CardItem: Identifiable, Equatable {
             return name
         }
         if let net = paymentNetwork, !net.isEmpty {
-            return net.hasSuffix("Card") ? net : "\(net) Card"
+            let network = localized(net)
+            return net.hasSuffix("Card") ? network : localized("%@ Card", network)
         }
-        return "Payment Card"
+        return localized("Payment Card")
     }
 
     /// Normalizes and cleans a card identifier, stripping paths, extensions (.pkpass, .cache),

@@ -1,0 +1,5 @@
+"CFBundleDisplayName" = "HotCards";
+"CFBundleDocumentTypes[0].CFBundleTypeName" = "PosterBoard 壁纸压缩包";
+"CFBundleDocumentTypes[1].CFBundleTypeName" = "密码键盘主题压缩包";
+"UTExportedTypeDeclarations[0].UTTypeDescription" = "PosterBoard 壁纸压缩包";
+"UTExportedTypeDeclarations[1].UTTypeDescription" = "密码键盘主题压缩包";

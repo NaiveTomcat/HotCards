@@ -124,7 +124,7 @@ struct AccessTab: View {
                 if !vm.accessProbeLog.isEmpty {
                     Section {
                         CompactLogView(
-                            title: "Access Check (\(vm.accessProbeLog.count) lines)",
+                            title: localized("Access Check (%lld lines)", vm.accessProbeLog.count),
                             lines: vm.accessProbeLog,
                             onClear: { vm.accessProbeLog.removeAll() }
                         )
@@ -134,7 +134,7 @@ struct AccessTab: View {
                 if !vm.log.isEmpty {
                     Section {
                         CompactLogView(
-                            title: "Activity Log (\(vm.log.count) lines)",
+                            title: localized("Activity Log (%lld lines)", vm.log.count),
                             lines: vm.log,
                             onClear: { vm.log.removeAll() }
                         )

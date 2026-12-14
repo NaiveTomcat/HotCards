@@ -51,7 +51,7 @@ public final class TendiesEngine {
             throw NSError(
                 domain: "TendiesEngine",
                 code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "Failed to store wallpaper file at \(destinationURL.path)"]
+                userInfo: [NSLocalizedDescriptionKey: localized("Failed to store wallpaper file at %@", destinationURL.path)]
             )
         }
 
@@ -188,7 +188,7 @@ public final class TendiesEngine {
         throw NSError(
             domain: "TendiesEngine",
             code: 2,
-            userInfo: [NSLocalizedDescriptionKey: "No container of com.apple.PosterBoard was found under \(root)."]
+            userInfo: [NSLocalizedDescriptionKey: localized("No container of com.apple.PosterBoard was found under %@.", root)]
         )
     }
 
@@ -202,7 +202,7 @@ public final class TendiesEngine {
         progress: @escaping (Double) -> Void
     ) async throws {
         guard !items.isEmpty else {
-            log("⚠️ No wallpapers selected to flash")
+            log(localized("⚠️ No wallpapers selected to flash"))
             return
         }
 
@@ -214,7 +214,7 @@ public final class TendiesEngine {
             throw NSError(
                 domain: "TendiesEngine",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "PosterBoard Container path is required."]
+                userInfo: [NSLocalizedDescriptionKey: localized("PosterBoard Container path is required.")]
             )
         }
 
@@ -233,13 +233,13 @@ public final class TendiesEngine {
             structureVersions = [defaultStructureVersion]
         }
 
-        log("🚀 Starting PosterBoard injection into \(normalizedContainer)")
-        log("ℹ️ Target PosterBoard structure version(s): \(structureVersions.joined(separator: ", ")) (iOS \(majorVer))")
+        log(localized("🚀 Starting PosterBoard injection into %@", normalizedContainer))
+        log(localized("ℹ️ Target PosterBoard structure version(s): %@ (iOS %lld)", structureVersions.joined(separator: ", "), majorVer))
 
         let totalItems = Double(items.count)
 
         for (itemIndex, item) in items.enumerated() {
-            log("\n📦 [\(itemIndex + 1)/\(items.count)] Processing '\(item.name)'…")
+            log(localized("\n📦 [%lld/%lld] Processing '%@'…", itemIndex + 1, items.count, item.name))
 
             let tempStageDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("tendie_flash_\(UUID().uuidString)")
@@ -251,18 +251,18 @@ public final class TendiesEngine {
             do {
                 try FileManager.default.unzipItem(at: item.fileURL, to: tempStageDir)
             } catch {
-                log("❌ Failed to extract '\(item.name)'")
+                log(localized("❌ Failed to extract '%@'", item.name))
                 continue
             }
 
-            log("  🖼 Locating wallpaper descriptors…")
+            log(localized("  🖼 Locating wallpaper descriptors…"))
             let descriptors = findDescriptorsWithExtensions(in: tempStageDir, defaultExt: item.posterType.extensionBundleId)
-            log("  ✨ Found \(descriptors.count) descriptor(s) to install")
+            log(localized("  ✨ Found %lld descriptor(s) to install", descriptors.count))
 
             for (descIndex, descItem) in descriptors.enumerated() {
                 let targetUUID = UUID().uuidString.uppercased()
                 let randomizedID = Int.random(in: 10000...99999)
-                log("  [\(descIndex + 1)/\(descriptors.count)] Descriptor \(targetUUID) for \(descItem.ext)…")
+                log(localized("  [%lld/%lld] Descriptor %@ for %@…", descIndex + 1, descriptors.count, targetUUID, descItem.ext))
 
                 // Update plist identifiers for templates/videos without suggestionMetadata
                 updatePlistIdentifiers(in: descItem.url, randomizedID: randomizedID)
@@ -304,7 +304,7 @@ public final class TendiesEngine {
 
         if resetProtections {
             // Force a PosterBoard cache refresh and a file protections reset.
-            log("\n🔄 Forcing PosterBoard cache refresh and file protections reset…")
+            log(localized("\n🔄 Forcing PosterBoard cache refresh and file protections reset…"))
             let prefDict: [String: Any] = [
                 "PBF_RESET_FILE_PROTECTIONS": true,
                 "PBF_LOCALE_DID_CHANGE": true,
@@ -328,17 +328,17 @@ public final class TendiesEngine {
 
             let containerPref = "\(normalizedContainer)/Library/Preferences/com.apple.PosterBoard.unprotectedUserDefaults.plist"
             try HotdogFS.shared.write(containerPref, data: plistData)
-            log("  Written \(containerPref)")
+            log(localized("  Written %@", containerPref))
 
             // The system daemon looks the same preferences up in the global domain.
             let mobilePref = "\(HotdogFS.libraryRoot)/Preferences/com.apple.PosterBoard.unprotectedUserDefaults.plist"
             try HotdogFS.shared.write(mobilePref, data: plistData)
-            log("  Written \(mobilePref)")
-            log("✅ PosterBoard preferences staged for reload")
+            log(localized("  Written %@", mobilePref))
+            log(localized("✅ PosterBoard preferences staged for reload"))
         }
 
         progress(1.0)
-        log("\n🎉 All wallpapers injected successfully! Open Lock Screen settings or long-press lockscreen to choose your new wallpaper.")
+        log(localized("\n🎉 All wallpapers injected successfully! Open Lock Screen settings or long-press lockscreen to choose your new wallpaper."))
     }
 
     // MARK: - Plist Identifier Randomization (Matches Nugget implementation)
@@ -400,7 +400,7 @@ public final class TendiesEngine {
         destName: String,
         log: @escaping (String) -> Void
     ) throws {
-        log("  📦 Injecting '\(destName)' into \(targetParentDir)…")
+        log(localized("  📦 Injecting '%@' into %@…", destName, targetParentDir))
         try HotdogFS.shared.copyTree(from: folderURL, to: "\(targetParentDir)/\(destName)")
     }
 

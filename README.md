@@ -56,6 +56,10 @@ IC="/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Exe
 - “Run Access Check”连接 Siri Shortcuts 服务，授权应用用到的目录，并列出内容。整个过程只有读取。
 - iOS 找不到 FileProvider 载体时，用“Choose Carrier Folder…”在“在我的 iPhone”下选一个文件夹。
 
+## 本地化
+
+英文是源语言，简体中文译文在字符串目录 [app/Localizable.xcstrings](app/Localizable.xcstrings) 里，键就是英文原文。SwiftUI 里的字面量会自动查表；进度日志、提示和错误信息通过 `app/Core/Localization.swift` 的 `localized(...)` 查表，带参数的消息把格式符写在键里（整数用 `%lld`，字符串用 `%@`）。`app/zh-Hans.lproj/InfoPlist.strings` 翻译应用名和文档类型名称。要加一种语言，在 Xcode 里打开字符串目录添加即可。
+
 ## 构建
 
 需要 macOS、Xcode 26 以上和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。

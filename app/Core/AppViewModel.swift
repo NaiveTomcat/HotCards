@@ -144,9 +144,9 @@ final class AppViewModel: ObservableObject {
     /// whose FileProvider prefix the forged bookmarks reuse.
     func setCarrier(url: URL) {
         if HDSetCarrierURL(url) {
-            accessProbeLog.append("✅ Carrier saved from \(url.lastPathComponent)")
+            accessProbeLog.append(localized("✅ Carrier saved from %@", url.lastPathComponent))
         } else {
-            accessProbeLog.append("❌ \(url.lastPathComponent) has no FileProvider bookmark; pick a folder under On My iPhone")
+            accessProbeLog.append(localized("❌ %@ has no FileProvider bookmark; pick a folder under On My iPhone", url.lastPathComponent))
         }
         refreshAccessStatus()
     }
@@ -160,14 +160,14 @@ final class AppViewModel: ObservableObject {
             guard let self else { return }
             var connectError: NSString?
             if HDConnect(&connectError) {
-                await self.appendAccessLog("✅ Siri Shortcuts service answered")
+                await self.appendAccessLog(localized("✅ Siri Shortcuts service answered"))
             } else {
-                await self.appendAccessLog("❌ Siri Shortcuts service: \((connectError as String?) ?? HDStatus())")
+                await self.appendAccessLog(localized("❌ Siri Shortcuts service: %@", (connectError as String?) ?? HDStatus()))
             }
             if HDHasCarrier() {
-                await self.appendAccessLog("✅ FileProvider carrier available")
+                await self.appendAccessLog(localized("✅ FileProvider carrier available"))
             } else {
-                await self.appendAccessLog("⚠️ No FileProvider carrier yet; pick a folder under On My iPhone")
+                await self.appendAccessLog(localized("⚠️ No FileProvider carrier yet; pick a folder under On My iPhone"))
             }
             let targets = [
                 Self.passesCardsRoot,
@@ -179,12 +179,12 @@ final class AppViewModel: ObservableObject {
                 do {
                     let entries = try HotdogFS.shared.list(target)
                     let writable = HotdogFS.shared.isWritable(target)
-                    await self.appendAccessLog("✅ \(target): \(entries.count) entries, writable: \(writable ? "yes" : "no")")
+                    await self.appendAccessLog(localized("✅ %@: %lld entries, writable: %@", target, entries.count, localized(writable ? "yes" : "no")))
                     for entry in entries.prefix(6) {
-                        await self.appendAccessLog("    \(entry.isDirectory ? "d" : "-") \(entry.name)")
+                        await self.appendAccessLog(localized("    %@ %@", entry.isDirectory ? "d" : "-", entry.name))
                     }
                 } catch {
-                    await self.appendAccessLog("❌ \(target): \(error.localizedDescription)")
+                    await self.appendAccessLog(localized("❌ %@: %@", target, error.localizedDescription))
                 }
             }
             let status = HDStatus()
@@ -258,9 +258,9 @@ final class AppViewModel: ObservableObject {
         t.disablesAnimations = true
         withTransaction(t) {
             isScanningCards = true
-            scanStatusText = "Reading the Wallet card library…"
+            scanStatusText = localized("Reading the Wallet card library…")
         }
-        log.append("Scanning \(Self.passesCardsRoot)…")
+        log.append(localized("Scanning %@…", Self.passesCardsRoot))
 
         Task.detached { [weak self] in
             guard let self else { return }
@@ -294,16 +294,16 @@ final class AppViewModel: ObservableObject {
                     self.mergeDiscoveredCards(found)
                     self.isScanningCards = false
                     self.scanStatusText = found.isEmpty
-                        ? "No payment cards are in the Wallet library."
-                        : "Found \(found.count) card(s) in the Wallet library."
-                    self.log.append("Scan finished: \(found.count) card(s).")
+                        ? localized("No payment cards are in the Wallet library.")
+                        : localized("Found %lld card(s) in the Wallet library.", found.count)
+                    self.log.append(localized("Scan finished: %lld card(s).", found.count))
                 }
             } catch {
                 await MainActor.run {
                     self.isScanningCards = false
-                    self.scanStatusText = "Scan failed: \(error.localizedDescription)"
-                    self.log.append("❌ Card scan failed: \(error.localizedDescription)")
-                    self.errorMessage = "Card scan failed: \(error.localizedDescription)"
+                    self.scanStatusText = localized("Scan failed: %@", error.localizedDescription)
+                    self.log.append(localized("❌ Card scan failed: %@", error.localizedDescription))
+                    self.errorMessage = localized("Card scan failed: %@", error.localizedDescription)
                 }
             }
         }
@@ -349,7 +349,7 @@ final class AppViewModel: ObservableObject {
 
     func stopCardScanning() {
         isScanningCards = false
-        scanStatusText = "Scan stopped. Total cards: \(cards.count)."
+        scanStatusText = localized("Scan stopped. Total cards: %lld.", cards.count)
         saveCards()
     }
 
@@ -530,7 +530,7 @@ final class AppViewModel: ObservableObject {
                 let cleanId = CardItem.cleanCardId(card.id) ?? card.id
 
                 await MainActor.run {
-                    self.cardFlashLog.append("[\(i+1)/\(selected.count)] Flashing card \(cleanId.prefix(12))…")
+                    self.cardFlashLog.append(localized("[%lld/%lld] Flashing card %@…", i+1, selected.count, String(cleanId.prefix(12))))
                     self.cardFlashProgress = Double(i) / total
                 }
 
@@ -543,20 +543,20 @@ final class AppViewModel: ObservableObject {
                 }()
 
                 guard let sourceImg = sourceImg else {
-                    await MainActor.run { self.cardFlashLog.append("  ⚠️ No image for card \(cleanId.prefix(8))") }
+                    await MainActor.run { self.cardFlashLog.append(localized("  ⚠️ No image for card %@", String(cleanId.prefix(8)))) }
                     continue
                 }
 
                 let allSkins = ImageEngine.prepareAllCardSkins(from: sourceImg)
                 guard !allSkins.isEmpty else {
-                    await MainActor.run { self.cardFlashLog.append("  ⚠️ Failed to generate card skins") }
+                    await MainActor.run { self.cardFlashLog.append(localized("  ⚠️ Failed to generate card skins")) }
                     continue
                 }
 
                 let passDir = "\(Self.passesCardsRoot)/\(cleanId).pkpass"
                 guard HotdogFS.shared.isDirectory(passDir) else {
                     await MainActor.run {
-                        self.cardFlashLog.append("  ⚠️ \(cleanId.prefix(10)).pkpass is not in the Wallet library; scan cards first")
+                        self.cardFlashLog.append(localized("  ⚠️ %@.pkpass is not in the Wallet library; scan cards first", String(cleanId.prefix(10))))
                     }
                     continue
                 }
@@ -566,11 +566,11 @@ final class AppViewModel: ObservableObject {
                         try HotdogFS.shared.write("\(passDir)/\(name)", data: data)
                     }
                     await MainActor.run {
-                        self.cardFlashLog.append("  ✅ Wrote \(allSkins.count) skin files into \(cleanId.prefix(10)).pkpass")
+                        self.cardFlashLog.append(localized("  ✅ Wrote %lld skin files into %@.pkpass", allSkins.count, String(cleanId.prefix(10))))
                     }
                 } catch {
                     await MainActor.run {
-                        self.cardFlashLog.append("  ❌ Failed to write card skins: \(error.localizedDescription)")
+                        self.cardFlashLog.append(localized("  ❌ Failed to write card skins: %@", error.localizedDescription))
                     }
                     continue
                 }
@@ -585,11 +585,11 @@ final class AppViewModel: ObservableObject {
                             try HotdogFS.shared.write("\(cacheDir)/\(leaf)", data: Data("corrupted".utf8))
                         }
                         await MainActor.run {
-                            self.cardFlashLog.append("  ✅ Invalidated \(cleanId.prefix(10))\(ext)")
+                            self.cardFlashLog.append(localized("  ✅ Invalidated %@%@", String(cleanId.prefix(10)), ext))
                         }
                     } catch {
                         await MainActor.run {
-                            self.cardFlashLog.append("  ⚠️ Could not invalidate \(cleanId.prefix(10))\(ext): \(error.localizedDescription)")
+                            self.cardFlashLog.append(localized("  ⚠️ Could not invalidate %@%@: %@", String(cleanId.prefix(10)), ext, error.localizedDescription))
                         }
                     }
                 }
@@ -605,12 +605,12 @@ final class AppViewModel: ObservableObject {
                 if succeeded > 0 {
                     self.cardFlashPhase = .done(ok: true)
                     self.cardFlashProgress = 1.0
-                    self.cardFlashLog.append("🎉 \(succeeded)/\(selected.count) card(s) flashed! Force-close Wallet to see the changes.")
-                    self.successAlertMessage = "Skins successfully applied to \(succeeded) card(s)!\n\nImportant Notes:\n• Force-close the Wallet app from the App Switcher (or reboot) to refresh the cached card art.\n• Apple Card uses dynamic Metal GPU rendering and cannot have custom static artwork applied."
+                    self.cardFlashLog.append(localized("🎉 %lld/%lld card(s) flashed! Force-close Wallet to see the changes.", succeeded, selected.count))
+                    self.successAlertMessage = localized("Skins successfully applied to %lld card(s)!\n\nImportant Notes:\n• Force-close the Wallet app from the App Switcher (or reboot) to refresh the cached card art.\n• Apple Card uses dynamic Metal GPU rendering and cannot have custom static artwork applied.", succeeded)
                     self.showSuccessAlert = true
                 } else {
                     self.cardFlashPhase = .done(ok: false)
-                    self.cardFlashLog.append("❌ Card flash failed. Check the Access tab and try again.")
+                    self.cardFlashLog.append(localized("❌ Card flash failed. Check the Access tab and try again."))
                 }
             }
         }
@@ -697,7 +697,7 @@ final class AppViewModel: ObservableObject {
                         rawKeyData: rawData
                     )
                 } else {
-                    self.errorMessage = "Failed to read .passthm — invalid or unsupported format."
+                    self.errorMessage = localized("Failed to read .passthm — invalid or unsupported format.")
                 }
             }
         }
@@ -746,7 +746,7 @@ final class AppViewModel: ObservableObject {
         }
 
         guard !keys.isEmpty else {
-            errorMessage = "No key images loaded."
+            errorMessage = localized("No key images loaded.")
             return
         }
 
@@ -780,7 +780,7 @@ final class AppViewModel: ObservableObject {
             let universal = (targetLang == .all)
 
             await MainActor.run {
-                self.passthmFlashLog.append("⚡ Writing theme assets (\(targetVer) · \(langs.joined(separator: ", ").uppercased()) · \(targetBold.code)) into the iOS caches…")
+                self.passthmFlashLog.append(localized("⚡ Writing theme assets (%@ · %@ · %@) into the iOS caches…", targetVer, langs.joined(separator: ", ").uppercased(), targetBold.code))
                 self.passthmFlashProgress = 0.2
             }
 
@@ -793,7 +793,7 @@ final class AppViewModel: ObservableObject {
             for (idx, targetPath) in targetDirs.enumerated() {
                 let targetName = (targetPath as NSString).lastPathComponent
                 await MainActor.run {
-                    self.passthmFlashLog.append("  Writing to \(targetName)…")
+                    self.passthmFlashLog.append(localized("  Writing to %@…", targetName))
                 }
 
                 do {
@@ -820,12 +820,12 @@ final class AppViewModel: ObservableObject {
                         }
                     }
                     await MainActor.run {
-                        self.passthmFlashLog.append("  ✅ Injected into \(targetName)")
+                        self.passthmFlashLog.append(localized("  ✅ Injected into %@", targetName))
                     }
                 } catch {
                     allOk = false
                     await MainActor.run {
-                        self.passthmFlashLog.append("  ⚠️ Write to \(targetName) failed: \(error.localizedDescription)")
+                        self.passthmFlashLog.append(localized("  ⚠️ Write to %@ failed: %@", targetName, error.localizedDescription))
                     }
                 }
 
@@ -840,12 +840,12 @@ final class AppViewModel: ObservableObject {
                 if succeeded {
                     self.passthmFlashProgress = 1.0
                     self.passthmFlashPhase = .done(ok: true)
-                    self.passthmFlashLog.append("🎉 Passcode theme applied (\(files) files)! Lock your iPhone to see it.")
-                    self.successAlertMessage = "Passcode theme successfully applied!\n\nLock your iPhone (or restart) to see your new passcode keypad."
+                    self.passthmFlashLog.append(localized("🎉 Passcode theme applied (%lld files)! Lock your iPhone to see it.", files))
+                    self.successAlertMessage = localized("Passcode theme successfully applied!\n\nLock your iPhone (or restart) to see your new passcode keypad.")
                     self.showSuccessAlert = true
                 } else {
                     self.passthmFlashPhase = .done(ok: false)
-                    self.passthmFlashLog.append("❌ One or more theme injections failed.")
+                    self.passthmFlashLog.append(localized("❌ One or more theme injections failed."))
                 }
             }
         }
@@ -854,7 +854,7 @@ final class AppViewModel: ObservableObject {
     func exportPassthm() -> URL? {
         let keys = effectiveKeys
         guard !keys.isEmpty else {
-            errorMessage = "Please configure at least one key before exporting."
+            errorMessage = localized("Please configure at least one key before exporting.")
             return nil
         }
         do {
@@ -871,7 +871,7 @@ final class AppViewModel: ObservableObject {
             self.showShareSheet = true
             return tempURL
         } catch {
-            errorMessage = "Failed to export theme: \(error.localizedDescription)"
+            errorMessage = localized("Failed to export theme: %@", error.localizedDescription)
             return nil
         }
     }
@@ -926,7 +926,7 @@ final class AppViewModel: ObservableObject {
                 }
             } catch {
                 await MainActor.run {
-                    self.errorMessage = "Failed to import \(url.lastPathComponent): \(error.localizedDescription)"
+                    self.errorMessage = localized("Failed to import %@: %@", url.lastPathComponent, error.localizedDescription)
                 }
             }
         }
@@ -949,7 +949,7 @@ final class AppViewModel: ObservableObject {
             UserDefaults.standard.set(container, forKey: "hotcards.posterboard_container")
         } catch {
             if !silent {
-                errorMessage = "Auto-detect failed: \(error.localizedDescription)"
+                errorMessage = localized("Auto-detect failed: %@", error.localizedDescription)
             }
         }
     }
@@ -957,7 +957,7 @@ final class AppViewModel: ObservableObject {
     func flashSelectedTendies() async {
         let selected = tendieItems.filter { $0.isSelected }
         guard !selected.isEmpty else {
-            errorMessage = "No wallpapers selected to flash."
+            errorMessage = localized("No wallpapers selected to flash.")
             return
         }
 
@@ -970,7 +970,7 @@ final class AppViewModel: ObservableObject {
                 posterBoardContainer = container
                 UserDefaults.standard.set(container, forKey: "hotcards.posterboard_container")
             } catch {
-                errorMessage = "The PosterBoard container could not be found: \(error.localizedDescription)"
+                errorMessage = localized("The PosterBoard container could not be found: %@", error.localizedDescription)
                 return
             }
         }
@@ -997,21 +997,21 @@ final class AppViewModel: ObservableObject {
             }.value
             tendiesFlashPhase = .done(ok: true)
             tendiesFlashProgress = 1.0
-            tendiesFlashLog.append("🎉 Wallpapers applied successfully!")
-            tendiesFlashLog.append("⚡ Triggering NeoSpring respring...")
+            tendiesFlashLog.append(localized("🎉 Wallpapers applied successfully!"))
+            tendiesFlashLog.append(localized("⚡ Triggering NeoSpring respring..."))
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.isNeoSpringing = true
                 RespringHelper.triggerNeoSpring()
             }
         } catch {
-            tendiesFlashLog.append("❌ Error: \(error.localizedDescription)")
+            tendiesFlashLog.append(localized("❌ Error: %@", error.localizedDescription))
             tendiesFlashPhase = .done(ok: false)
         }
     }
 
     func respringDevice() {
-        tendiesFlashLog.append("⚡ Triggering NeoSpring respring...")
+        tendiesFlashLog.append(localized("⚡ Triggering NeoSpring respring..."))
         isNeoSpringing = true
         RespringHelper.triggerNeoSpring()
     }
