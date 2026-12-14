@@ -7,6 +7,10 @@
 - **hotd0g**：Simon Münch（lostfnm）公开的沙盒逃逸，适用于 iOS 15.0 至 27.3 (RC)。它通过 `siriactionsd` 的 `com.apple.siri.VoiceShortcuts.xpc` 服务解析调用方提供的书签，取得沙盒扩展，从而读写 `/private/var/mobile/Containers`、`/private/var/mobile/Media`、`/private/var/mobile/Library`。
 - **三项功能**：移植自 [AirCard-iOS](https://github.com/Mak5er/AirCard-iOS)（MIT），把原来依赖 Airlift 漏洞、配对文件和 LocalDevVPN 的文件操作换成 hotd0g 授权。
 
+## 署名
+
+HotCards 由 NaiveTomcat 编写，© 2026 NaiveTomcat，以 GPL-3.0-or-later 发布。上游项目的作者与许可见 [NOTICE](NOTICE)。
+
 ## 图标
 
 `app/HotCards.icon` 是 Icon Composer 的分层图标（iOS 26 的 Liquid Glass 格式），由 `icon.json` 和 `Assets/` 里的 SVG 图层组成。构建时 `actool` 把它编译进 `Assets.car`，系统按浅色、深色、着色、透明四种外观渲染，低于 iOS 26 的系统使用构建时自动生成的平面图标。
@@ -96,7 +100,7 @@ xcodebuild -project HotCards.xcodeproj -scheme HotCards \
 
 ## 许可证
 
-本工程以 GPL-3.0-or-later 发布，见 [LICENSE](LICENSE)。
+本工程以 GPL-3.0-or-later 发布，见 [LICENSE](LICENSE)；版权声明与上游项目署名见 [NOTICE](NOTICE)。
 
 - `app/Hotdog/` 派生自 hotd0g 的公开验证程序和 [WQFiles](https://github.com/kolbicz/WQFiles) 的 `WQHotdog.m`，两者均为 GPL-3.0-or-later。
 - 其余移植自 AirCard-iOS 的文件沿用其 MIT 许可，见 [LICENSE-AirCard-iOS](LICENSE-AirCard-iOS)。

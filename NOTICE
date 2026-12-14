@@ -1,0 +1,24 @@
+HotCards
+Copyright (C) 2026 NaiveTomcat
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+Attributions
+
+- hotd0g by Simon Münch (lostfnm), https://github.com/lostfnm/hotd0g —
+  GPL-3.0-or-later. app/Hotdog/ derives from its public proof of concept and
+  from WQHotdog.m in WQFiles by kolbicz, https://github.com/kolbicz/WQFiles —
+  GPL-3.0-or-later.
+- AirCard-iOS by mak5er, https://github.com/Mak5er/AirCard-iOS — MIT. The
+  Wallet card skins, passcode themes and PosterBoard wallpaper features are
+  ported from it. See LICENSE-AirCard-iOS.
+- ZIPFoundation by weichsel, https://github.com/weichsel/ZIPFoundation — MIT.
+- NeoSpring by rooootdev, https://github.com/rooootdev/neospring — the WebKit
+  respring method.

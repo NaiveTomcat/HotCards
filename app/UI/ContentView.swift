@@ -62,6 +62,10 @@ struct CreditsSheet: View {
                 Text("HotCards")
                     .font(.title2.bold())
 
+                Text("by NaiveTomcat")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+
                 Text("Apple Wallet skins, passcode themes and wallpapers through the hotd0g sandbox escape")
                     .font(.caption)
                     .foregroundStyle(.secondary)
