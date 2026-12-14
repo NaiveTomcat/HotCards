@@ -1,0 +1,9 @@
+[submodule "references/AirCard-iOS"]
+	path = references/AirCard-iOS
+	url = https://github.com/Mak5er/AirCard-iOS
+[submodule "references/hotd0g"]
+	path = references/hotd0g
+	url = https://github.com/jixui666/hotd0g
+[submodule "references/WQFiles"]
+	path = references/WQFiles
+	url = https://github.com/kolbicz/WQFiles
