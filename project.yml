@@ -1,0 +1,59 @@
+name: AirCardHotdog
+options:
+  bundleIdPrefix: cn.naivetomcat
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation
+    from: 0.9.21
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: BTQCLGS649
+
+targets:
+  AirCardHotdog:
+    type: application
+    platform: iOS
+    sources:
+      - path: app
+    dependencies:
+      - package: ZIPFoundation
+    settings:
+      base:
+        PRODUCT_NAME: "AirCardHotdog"
+        PRODUCT_BUNDLE_IDENTIFIER: cn.naivetomcat.aircard
+        INFOPLIST_FILE: app/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: app/Hotdog/AirCardHotdog-Bridging-Header.h
+        GENERATE_INFOPLIST_FILE: NO
+  AirCardHotdogTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: tests
+    dependencies:
+      - target: AirCardHotdog
+      - package: ZIPFoundation
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: cn.naivetomcat.aircard.tests
+        SWIFT_OBJC_BRIDGING_HEADER: app/Hotdog/AirCardHotdog-Bridging-Header.h
+
+schemes:
+  AirCardHotdog:
+    build:
+      targets:
+        AirCardHotdog: all
+    test:
+      targets:
+        - AirCardHotdogTests

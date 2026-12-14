@@ -1,0 +1,12 @@
+# Build output and Xcode state
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# Generated project (regenerate with xcodegen)
+AirCardHotdog.xcodeproj/
+
+# Scratch output for intermediate results
+.scratch/

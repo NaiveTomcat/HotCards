@@ -1,0 +1,1028 @@
+//
+//  AppViewModel.swift
+//  AirCardHotdog
+//
+//  State and orchestration for the three features: Apple Wallet card skins,
+//  passcode dialer themes and PosterBoard wallpapers. Every file operation goes
+//  through HotdogFS, which obtains its access from the hotd0g sandbox escape
+//  instead of a pairing record and a loopback VPN.
+//
+
+import Foundation
+import UIKit
+import SwiftUI
+
+// MARK: - AppViewModel
+
+@MainActor
+final class AppViewModel: ObservableObject {
+
+    static weak var shared: AppViewModel? = nil
+
+    // MARK: - Access (hotd0g)
+
+    @Published var accessStatus: String = ""
+    @Published var accessReady: Bool = false
+    @Published var hasCarrier: Bool = false
+    @Published var isProbingAccess: Bool = false
+    @Published var accessProbeLog: [String] = []
+
+    // MARK: - Tab
+
+    @Published var selectedTab: AppTab = .access
+
+    // MARK: - Wallet Cards tab
+
+    @Published var cards: [CardItem] = []
+    @Published var cardFlashPhase: FlashPhase = .idle
+    @Published var cardFlashProgress: Double = 0
+    @Published var cardFlashLog: [String] = []
+
+    enum FlashPhase: Equatable {
+        case idle, running, done(ok: Bool)
+    }
+
+    // MARK: - Passcode Themes tab
+
+    @Published var passcodeMode: CreatorMode = .applyTheme
+    @Published var loadedTheme: PasscodeThemeInfo? = nil
+    @Published var documentsThemes: [String] = []
+    @Published var sliceMode: SliceMode = .posterSlice
+
+    // Poster slice
+    @Published var posterImage: UIImage? = nil
+    @Published var posterZoom: CGFloat = 1.0
+    @Published var posterOffset: CGPoint = .zero
+    @Published var maskToCircles: Bool = false
+    @Published var slicedKeys: [String: UIImage] = [:]
+
+    // Individual keys
+    @Published var customKeys: [String: UIImage] = [:]
+    @Published var rawIndividualImages: [String: UIImage] = [:]
+    @Published var individualOffsets: [String: CGPoint] = [:]
+    @Published var individualZooms: [String: CGFloat] = [:]
+    @Published var selectedKeyDigit: String? = nil
+
+    @Published var passthmFlashPhase: FlashPhase = .idle
+    @Published var passthmFlashProgress: Double = 0
+    @Published var passthmFlashLog: [String] = []
+
+    // MARK: - Tendies / Wallpapers tab
+
+    @Published var tendieItems: [TendieItem] = []
+    @Published var posterBoardContainer: String = ""
+    @Published var isDetectingContainer: Bool = false
+    @Published var resetPBProtections: Bool = true
+    @Published var tendiesFlashPhase: FlashPhase = .idle
+    @Published var tendiesFlashProgress: Double = 0
+    @Published var tendiesFlashLog: [String] = []
+    @Published var isNeoSpringing: Bool = false
+
+    // MARK: - Shared
+
+    @Published var errorMessage: String? = nil
+    @Published var log: [String] = []
+    @Published var showSuccessAlert: Bool = false
+    @Published var successAlertMessage: String = ""
+    @Published var exportedThemeURL: URL? = nil
+    @Published var showShareSheet: Bool = false
+
+    static var detectedDeviceLanguage: PasscodeLanguageTarget {
+        let code = Locale.preferredLanguages.first?.components(separatedBy: "-").first?.lowercased() ?? "en"
+        for target in PasscodeLanguageTarget.allCases {
+            if target.code == code { return target }
+        }
+        return .en
+    }
+
+    @Published var targetTelephonyVersion: String = "TelephonyUI-10"
+    @Published var passcodeLanguageTarget: PasscodeLanguageTarget = AppViewModel.detectedDeviceLanguage
+    @Published var passcodeBoldTarget: PasscodeBoldTarget = .both
+
+    /// Where Apple Wallet keeps its payment passes.
+    nonisolated static let passesCardsRoot = HotdogFS.libraryRoot + "/Passes/Cards"
+
+    private let storageKeys = ["aircard.cards", "aircard-ios.cards", "savedCards"]
+
+    init() {
+        Self.shared = self
+        HDSetLogger { line in
+            DispatchQueue.main.async { AppViewModel.shared?.log.append(line) }
+        }
+        loadSavedCards()
+        scanDocumentsDirectory()
+        posterBoardContainer = UserDefaults.standard.string(forKey: "aircard.posterboard_container") ?? ""
+        loadSavedTendies()
+        refreshAccessStatus()
+        // Launch argument for unattended device runs: start the access check.
+        if ProcessInfo.processInfo.arguments.contains("-hotdog-selftest") {
+            runAccessProbe()
+        }
+    }
+
+    // MARK: - Access (hotd0g)
+
+    /// Refreshes the service and carrier state. The XPC probe runs off the main
+    /// thread because it waits for the Siri Shortcuts service to answer.
+    func refreshAccessStatus() {
+        hasCarrier = HDHasCarrier()
+        accessStatus = HDStatus()
+        Task.detached { [weak self] in
+            guard let self else { return }
+            let answering = HDServiceAnswering()
+            let carrier = HDHasCarrier()
+            let status = HDStatus()
+            await MainActor.run {
+                self.hasCarrier = carrier
+                self.accessStatus = status
+                self.accessReady = answering && carrier
+            }
+        }
+    }
+
+    /// Stores the folder the user picked in the document picker as the carrier
+    /// whose FileProvider prefix the forged bookmarks reuse.
+    func setCarrier(url: URL) {
+        if HDSetCarrierURL(url) {
+            accessProbeLog.append("✅ Carrier saved from \(url.lastPathComponent)")
+        } else {
+            accessProbeLog.append("❌ \(url.lastPathComponent) has no FileProvider bookmark; pick a folder under On My iPhone")
+        }
+        refreshAccessStatus()
+    }
+
+    /// Grants every root the app works in and lists what it finds there.
+    func runAccessProbe() {
+        guard !isProbingAccess else { return }
+        isProbingAccess = true
+        accessProbeLog.removeAll()
+        Task.detached { [weak self] in
+            guard let self else { return }
+            var connectError: NSString?
+            if HDConnect(&connectError) {
+                await self.appendAccessLog("✅ Siri Shortcuts service answered")
+            } else {
+                await self.appendAccessLog("❌ Siri Shortcuts service: \((connectError as String?) ?? HDStatus())")
+            }
+            if HDHasCarrier() {
+                await self.appendAccessLog("✅ FileProvider carrier available")
+            } else {
+                await self.appendAccessLog("⚠️ No FileProvider carrier yet; pick a folder under On My iPhone")
+            }
+            let targets = [
+                Self.passesCardsRoot,
+                HotdogFS.libraryRoot + "/Caches",
+                HotdogFS.containersRoot + "/Data/Application",
+                HotdogFS.mediaRoot,
+            ]
+            for target in targets {
+                do {
+                    let entries = try HotdogFS.shared.list(target)
+                    let writable = HotdogFS.shared.isWritable(target)
+                    await self.appendAccessLog("✅ \(target): \(entries.count) entries, writable: \(writable ? "yes" : "no")")
+                    for entry in entries.prefix(6) {
+                        await self.appendAccessLog("    \(entry.isDirectory ? "d" : "-") \(entry.name)")
+                    }
+                } catch {
+                    await self.appendAccessLog("❌ \(target): \(error.localizedDescription)")
+                }
+            }
+            let status = HDStatus()
+            let carrier = HDHasCarrier()
+            await MainActor.run {
+                self.isProbingAccess = false
+                self.hasCarrier = carrier
+                self.accessStatus = status
+                self.accessReady = HDServiceAnswering() && carrier
+            }
+        }
+    }
+
+    private func appendAccessLog(_ line: String) {
+        accessProbeLog.append(line)
+    }
+
+    // MARK: - Documents directory scanner
+
+    /// Scans the app's Documents folder (visible in Files as "On My iPhone › AirCard")
+    /// for .passthm themes and .tendies wallpapers dropped by the user.
+    func scanDocumentsDirectory() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        guard let items = try? FileManager.default.contentsOfDirectory(atPath: docs.path) else { return }
+        documentsThemes = items.filter { $0.lowercased().hasSuffix(".passthm") }.sorted()
+        scanDocumentsForTendies()
+    }
+
+    func scanDocumentsForTendies() {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let tendiesDir = TendiesEngine.tendiesStorageDirectory
+
+        var foundURLs: [URL] = []
+        if let rootItems = try? FileManager.default.contentsOfDirectory(at: docs, includingPropertiesForKeys: nil) {
+            for u in rootItems where u.pathExtension.lowercased() == "tendies" {
+                let target = tendiesDir.appendingPathComponent(u.lastPathComponent)
+                if u.path != target.path && !FileManager.default.fileExists(atPath: target.path) {
+                    try? FileManager.default.copyItem(at: u, to: target)
+                }
+                foundURLs.append(target)
+            }
+        }
+        if let storedItems = try? FileManager.default.contentsOfDirectory(at: tendiesDir, includingPropertiesForKeys: nil) {
+            for u in storedItems where u.pathExtension.lowercased() == "tendies" {
+                if !foundURLs.contains(u) {
+                    foundURLs.append(u)
+                }
+            }
+        }
+
+        let newURLs = foundURLs.filter { url in
+            !tendieItems.contains(where: { $0.fileName == url.lastPathComponent })
+        }
+
+        guard !newURLs.isEmpty else { return }
+
+        Task {
+            await self.importTendieFiles(urls: newURLs)
+        }
+    }
+
+    // MARK: - Card management
+
+    @Published var isScanningCards: Bool = false
+    @Published var scanStatusText: String = ""
+
+    /// Reads the Wallet card library and merges what it finds into the list.
+    func scanCards() {
+        guard !isScanningCards else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) {
+            isScanningCards = true
+            scanStatusText = "Reading the Wallet card library…"
+        }
+        log.append("Scanning \(Self.passesCardsRoot)…")
+
+        Task.detached { [weak self] in
+            guard let self else { return }
+            do {
+                let entries = try HotdogFS.shared.list(Self.passesCardsRoot)
+                var ids: [String] = []
+                for entry in entries where entry.isDirectory && entry.name.hasSuffix(".pkpass") {
+                    let id = String(entry.name.dropLast(".pkpass".count))
+                    if !id.isEmpty && !ids.contains(id) { ids.append(id) }
+                }
+                var discovered: [CardItem] = []
+                for id in ids {
+                    var item = CardItem(id: id, isSelected: true, isVerified: true)
+                    let passDir = "\(Self.passesCardsRoot)/\(id).pkpass"
+                    if let data = try? HotdogFS.shared.read("\(passDir)/pass.json"),
+                       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                        item.displayName = Self.passDisplayName(json)
+                        item.paymentNetwork = Self.passPaymentNetwork(json)
+                    }
+                    for artName in ["cardBackgroundCombined@3x.png", "cardBackgroundCombined@2x.png"] {
+                        if let art = try? HotdogFS.shared.read("\(passDir)/\(artName)"),
+                           let image = ImageEngine.safeImageFromData(art, maxDimension: 512) {
+                            item.installedImage = image
+                            break
+                        }
+                    }
+                    discovered.append(item)
+                }
+                let found = discovered
+                await MainActor.run {
+                    self.mergeDiscoveredCards(found)
+                    self.isScanningCards = false
+                    self.scanStatusText = found.isEmpty
+                        ? "No payment cards are in the Wallet library."
+                        : "Found \(found.count) card(s) in the Wallet library."
+                    self.log.append("Scan finished: \(found.count) card(s).")
+                }
+            } catch {
+                await MainActor.run {
+                    self.isScanningCards = false
+                    self.scanStatusText = "Scan failed: \(error.localizedDescription)"
+                    self.log.append("❌ Card scan failed: \(error.localizedDescription)")
+                    self.errorMessage = "Card scan failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    /// The name a pass shows for itself.
+    nonisolated private static func passDisplayName(_ json: [String: Any]) -> String? {
+        for key in ["organizationName", "description", "logoText"] {
+            if let value = json[key] as? String,
+               !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
+
+    /// The payment network a pass declares, when it declares one.
+    nonisolated private static func passPaymentNetwork(_ json: [String: Any]) -> String? {
+        guard let raw = json["paymentNetwork"] as? String else { return nil }
+        switch raw.lowercased() {
+        case "visa": return PaymentNetwork.visa.displayName
+        case "mastercard", "masterCard": return PaymentNetwork.mastercard.displayName
+        case "amex", "americanexpress", "american express": return PaymentNetwork.amex.displayName
+        case "unionpay", "union pay": return PaymentNetwork.unionPay.displayName
+        case "discover": return PaymentNetwork.discover.displayName
+        case "jcb": return PaymentNetwork.jcb.displayName
+        default: return raw
+        }
+    }
+
+    private func mergeDiscoveredCards(_ discovered: [CardItem]) {
+        for found in discovered {
+            if let index = cards.firstIndex(where: { $0.id == found.id }) {
+                cards[index].installedImage = found.installedImage
+                if cards[index].displayName == nil { cards[index].displayName = found.displayName }
+                if cards[index].paymentNetwork == nil { cards[index].paymentNetwork = found.paymentNetwork }
+            } else {
+                cards.append(found)
+            }
+        }
+        saveCards()
+    }
+
+    func stopCardScanning() {
+        isScanningCards = false
+        scanStatusText = "Scan stopped. Total cards: \(cards.count)."
+        saveCards()
+    }
+
+    nonisolated static func cardImagePath(for cardId: String) -> URL {
+        let safeId = cardId.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+        let docDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let cardsDir = docDir.appendingPathComponent("WalletCards", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: cardsDir.path) {
+            try? FileManager.default.createDirectory(at: cardsDir, withIntermediateDirectories: true)
+        }
+        return cardsDir.appendingPathComponent("card_\(safeId).png")
+    }
+
+    func loadSavedCards() {
+        var foundHashes: [String] = []
+        for key in storageKeys {
+            if let saved = UserDefaults.standard.stringArray(forKey: key), !saved.isEmpty {
+                foundHashes = saved
+                break
+            }
+        }
+        var unique: [String] = []
+        for raw in foundHashes {
+            if let clean = CardItem.cleanCardId(raw), !unique.contains(clean) {
+                unique.append(clean)
+            }
+        }
+        let displayNames = UserDefaults.standard.dictionary(forKey: "aircard.cardDisplayNames") as? [String: String] ?? [:]
+        let networks = UserDefaults.standard.dictionary(forKey: "aircard.cardPaymentNetworks") as? [String: String] ?? [:]
+
+        cards = unique.map { id in
+            let path = Self.cardImagePath(for: id)
+            let data = try? Data(contentsOf: path)
+            // A downsampled thumbnail keeps memory low.
+            let img = data.flatMap { ImageEngine.safeImageFromData($0, maxDimension: 512) }
+            return CardItem(
+                id: id,
+                displayName: displayNames[id],
+                paymentNetwork: networks[id],
+                isSelected: true,
+                isVerified: true,
+                customImageData: data,
+                customImage: img
+            )
+        }
+    }
+
+    func clearAllCards() {
+        for card in cards {
+            let path = Self.cardImagePath(for: card.id)
+            try? FileManager.default.removeItem(at: path)
+        }
+        cards.removeAll()
+        saveCards()
+    }
+
+    func saveCards() {
+        let hashes = cards.map(\.id)
+        UserDefaults.standard.set(hashes, forKey: "aircard.cards")
+
+        var displayNames: [String: String] = [:]
+        var networks: [String: String] = [:]
+        for card in cards {
+            if let d = card.displayName, !d.isEmpty {
+                displayNames[card.id] = d
+            }
+            if let n = card.paymentNetwork, !n.isEmpty {
+                networks[card.id] = n
+            }
+        }
+        UserDefaults.standard.set(displayNames, forKey: "aircard.cardDisplayNames")
+        UserDefaults.standard.set(networks, forKey: "aircard.cardPaymentNetworks")
+    }
+
+    func updateCardName(id: String, newName: String) {
+        guard let idx = cards.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        cards[idx].displayName = trimmed.isEmpty ? nil : trimmed
+        saveCards()
+    }
+
+    func setSkinForAllCards(image: UIImage) {
+        for card in cards where card.isSelected {
+            setCardImage(for: card.id, image: image)
+        }
+    }
+
+    func selectAllCards(_ selected: Bool) {
+        guard !cards.isEmpty else { return }
+        cards = cards.map {
+            var c = $0
+            c.isSelected = selected
+            return c
+        }
+    }
+
+    func addCardHash(_ raw: String) {
+        let parts = raw.components(separatedBy: CharacterSet(charactersIn: " \n\r\t,;"))
+        var added = 0
+        for p in parts {
+            if let clean = CardItem.cleanCardId(p),
+               !cards.contains(where: { $0.id == clean }) {
+                cards.append(CardItem(id: clean, displayName: nil, paymentNetwork: nil, isSelected: true, isVerified: true))
+                added += 1
+            }
+        }
+        if added > 0 { saveCards() }
+    }
+
+    func setCardSelected(id: String, selected: Bool) {
+        if let idx = cards.firstIndex(where: { $0.id == id }) {
+            cards[idx].isSelected = selected
+        }
+    }
+
+    func deleteCard(id: String) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+            cards.removeAll { $0.id == id }
+        }
+        saveCards()
+        let path = Self.cardImagePath(for: id)
+        try? FileManager.default.removeItem(at: path)
+    }
+
+    func clearCardImage(for cardId: String) {
+        if let idx = cards.firstIndex(where: { $0.id == cardId }) {
+            cards[idx].customImage = nil
+            cards[idx].customImageData = nil
+        }
+        let path = Self.cardImagePath(for: cardId)
+        try? FileManager.default.removeItem(at: path)
+    }
+
+    func setCardImage(for cardId: String, image: UIImage) {
+        guard let idx = cards.firstIndex(where: { $0.id == cardId }) else { return }
+        // A lightweight thumbnail in memory keeps the list responsive.
+        let thumb = ImageEngine.normalizeAndDownsample(image, maxDimension: 512)
+        cards[idx].customImage = thumb
+
+        let actualId = cards[idx].id
+        let path = Self.cardImagePath(for: actualId)
+        // The full resolution PNG is generated in the background.
+        Task.detached(priority: .userInitiated) {
+            let data = ImageEngine.prepareCardImage(from: image)
+            if let data = data {
+                try? data.write(to: path)
+            }
+            await MainActor.run {
+                if let i = AppViewModel.shared?.cards.firstIndex(where: { $0.id == actualId }) {
+                    AppViewModel.shared?.cards[i].customImageData = data
+                }
+            }
+        }
+    }
+
+    // MARK: - Card Flash
+
+    var canFlashCards: Bool {
+        cardFlashPhase != .running &&
+        cards.contains { $0.isSelected && $0.hasCustomSkin }
+    }
+
+    func flashCards() {
+        guard canFlashCards else { return }
+        let selected = cards.filter { $0.isSelected && $0.hasCustomSkin }
+        guard !selected.isEmpty else { return }
+
+        cardFlashPhase    = .running
+        cardFlashProgress = 0
+        cardFlashLog.removeAll()
+        errorMessage = nil
+
+        Task.detached { [weak self] in
+            guard let self = self else { return }
+            let total = Double(selected.count)
+            var successCount = 0
+            for (i, card) in selected.enumerated() {
+                let cleanId = CardItem.cleanCardId(card.id) ?? card.id
+
+                await MainActor.run {
+                    self.cardFlashLog.append("[\(i+1)/\(selected.count)] Flashing card \(cleanId.prefix(12))…")
+                    self.cardFlashProgress = Double(i) / total
+                }
+
+                // The full resolution source is loaded on demand.
+                let sourceImg: UIImage? = {
+                    if let d = card.customImageData, let img = UIImage(data: d) { return img }
+                    let p = Self.cardImagePath(for: cleanId)
+                    if let d = try? Data(contentsOf: p), let img = UIImage(data: d) { return img }
+                    return card.customImage
+                }()
+
+                guard let sourceImg = sourceImg else {
+                    await MainActor.run { self.cardFlashLog.append("  ⚠️ No image for card \(cleanId.prefix(8))") }
+                    continue
+                }
+
+                let allSkins = ImageEngine.prepareAllCardSkins(from: sourceImg)
+                guard !allSkins.isEmpty else {
+                    await MainActor.run { self.cardFlashLog.append("  ⚠️ Failed to generate card skins") }
+                    continue
+                }
+
+                let passDir = "\(Self.passesCardsRoot)/\(cleanId).pkpass"
+                guard HotdogFS.shared.isDirectory(passDir) else {
+                    await MainActor.run {
+                        self.cardFlashLog.append("  ⚠️ \(cleanId.prefix(10)).pkpass is not in the Wallet library; scan cards first")
+                    }
+                    continue
+                }
+
+                do {
+                    for (name, data) in allSkins.sorted(by: { $0.key < $1.key }) {
+                        try HotdogFS.shared.write("\(passDir)/\(name)", data: data)
+                    }
+                    await MainActor.run {
+                        self.cardFlashLog.append("  ✅ Wrote \(allSkins.count) skin files into \(cleanId.prefix(10)).pkpass")
+                    }
+                } catch {
+                    await MainActor.run {
+                        self.cardFlashLog.append("  ❌ Failed to write card skins: \(error.localizedDescription)")
+                    }
+                    continue
+                }
+
+                // Invalidate the cached faces so Wallet re-renders the card.
+                // Releases without a cache folder have nothing to invalidate.
+                for ext in [".cache", ".pkcache"] {
+                    let cacheDir = "\(Self.passesCardsRoot)/\(cleanId)\(ext)"
+                    guard HotdogFS.shared.isDirectory(cacheDir) else { continue }
+                    do {
+                        for leaf in ["FrontFace", "Preview", "PlaceHolder"] {
+                            try HotdogFS.shared.write("\(cacheDir)/\(leaf)", data: Data("corrupted".utf8))
+                        }
+                        await MainActor.run {
+                            self.cardFlashLog.append("  ✅ Invalidated \(cleanId.prefix(10))\(ext)")
+                        }
+                    } catch {
+                        await MainActor.run {
+                            self.cardFlashLog.append("  ⚠️ Could not invalidate \(cleanId.prefix(10))\(ext): \(error.localizedDescription)")
+                        }
+                    }
+                }
+
+                successCount += 1
+                await MainActor.run {
+                    self.cardFlashProgress = Double(i + 1) / total
+                }
+            }
+
+            let succeeded = successCount
+            await MainActor.run {
+                if succeeded > 0 {
+                    self.cardFlashPhase = .done(ok: true)
+                    self.cardFlashProgress = 1.0
+                    self.cardFlashLog.append("🎉 \(succeeded)/\(selected.count) card(s) flashed! Force-close Wallet to see the changes.")
+                    self.successAlertMessage = "Skins successfully applied to \(succeeded) card(s)!\n\nImportant Notes:\n• Force-close the Wallet app from the App Switcher (or reboot) to refresh the cached card art.\n• Apple Card uses dynamic Metal GPU rendering and cannot have custom static artwork applied."
+                    self.showSuccessAlert = true
+                } else {
+                    self.cardFlashPhase = .done(ok: false)
+                    self.cardFlashLog.append("❌ Card flash failed. Check the Access tab and try again.")
+                }
+            }
+        }
+    }
+
+    // MARK: - Poster Slice
+
+    var effectiveKeys: [String: UIImage] {
+        sliceMode == .posterSlice ? slicedKeys : customKeys
+    }
+
+    func setPosterImage(_ img: UIImage) {
+        posterImage = img
+        posterZoom = 1.0
+        posterOffset = .zero
+        updatePosterSlicing()
+    }
+
+    func updatePosterSlicing() {
+        guard let img = posterImage else { slicedKeys = [:]; return }
+        slicedKeys = ImageEngine.slicePoster(
+            image: img,
+            zoom: posterZoom,
+            offset: posterOffset,
+            maskToCircles: maskToCircles
+        )
+    }
+
+    func setIndividualKey(digit: String, image: UIImage) {
+        rawIndividualImages[digit] = image
+        individualOffsets[digit] = .zero
+        individualZooms[digit] = 1.0
+        selectedKeyDigit = digit
+        updateIndividualKey(digit: digit)
+    }
+
+    func updateIndividualKey(digit: String) {
+        guard let raw = rawIndividualImages[digit] else { return }
+        let offset = individualOffsets[digit] ?? .zero
+        let zoom   = individualZooms[digit] ?? 1.0
+        if let cropped = ImageEngine.cropToCircle(
+            image: raw,
+            targetSize: CGSize(width: 225, height: 225),
+            circleDiameter: 222.0,
+            zoom: zoom,
+            offset: offset
+        ) {
+            customKeys[digit] = cropped
+        }
+    }
+
+    func clearIndividualKey(digit: String) {
+        customKeys.removeValue(forKey: digit)
+        rawIndividualImages.removeValue(forKey: digit)
+        individualOffsets.removeValue(forKey: digit)
+        individualZooms.removeValue(forKey: digit)
+        if selectedKeyDigit == digit { selectedKeyDigit = nil }
+    }
+
+    func clearAllCreator() {
+        posterImage = nil
+        posterZoom = 1.0
+        posterOffset = .zero
+        slicedKeys.removeAll()
+        customKeys.removeAll()
+        rawIndividualImages.removeAll()
+        individualOffsets.removeAll()
+        individualZooms.removeAll()
+        selectedKeyDigit = nil
+    }
+
+    // MARK: - Passthm Load
+
+    func loadPassthm(url: URL) {
+        Task.detached {
+            let result = PasscodeThemeReader.inspect(url: url)
+            await MainActor.run {
+                if let (keys, rawData, count) = result {
+                    self.loadedTheme = PasscodeThemeInfo(
+                        name: url.deletingPathExtension().lastPathComponent,
+                        filePath: url.path,
+                        fileCount: count,
+                        keysPreview: keys,
+                        rawKeyData: rawData
+                    )
+                } else {
+                    self.errorMessage = "Failed to read .passthm — invalid or unsupported format."
+                }
+            }
+        }
+    }
+
+    func loadPassthmFromDocuments(filename: String) {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = docs.appendingPathComponent(filename)
+        loadPassthm(url: url)
+    }
+
+    func clearLoadedTheme() {
+        loadedTheme = nil
+        passthmFlashPhase = .idle
+        passthmFlashProgress = 0
+        passthmFlashLog.removeAll()
+    }
+
+    // MARK: - Passthm Flash
+
+    var canFlashPassthm: Bool {
+        guard passthmFlashPhase != .running else { return false }
+        switch passcodeMode {
+        case .applyTheme:
+            return loadedTheme != nil && !(loadedTheme?.keysPreview.isEmpty ?? true)
+        case .themeCreator:
+            return !effectiveKeys.isEmpty
+        }
+    }
+
+    func flashPassthm() {
+        guard canFlashPassthm else { return }
+
+        let isCreator = (passcodeMode == .themeCreator)
+        let keys: [String: UIImage]
+        let rawKeys: [String: Data]
+
+        if isCreator {
+            keys = effectiveKeys
+            rawKeys = [:] // A theme loaded earlier never supplies raw data in creator mode.
+        } else if let theme = loadedTheme {
+            keys = theme.keysPreview
+            rawKeys = theme.rawKeyData
+        } else {
+            return
+        }
+
+        guard !keys.isEmpty else {
+            errorMessage = "No key images loaded."
+            return
+        }
+
+        passthmFlashPhase    = .running
+        passthmFlashProgress = 0
+        passthmFlashLog.removeAll()
+        errorMessage = nil
+
+        let targetVer = targetTelephonyVersion
+        let targetLang = passcodeLanguageTarget
+        let targetBold = passcodeBoldTarget
+        let detected = AppViewModel.detectedDeviceLanguage.code
+
+        Task.detached { [weak self] in
+            guard let self = self else { return }
+
+            let langs: [String]
+            if targetLang == .all {
+                langs = KeypadLocales.all
+            } else {
+                var l = [targetLang.code]
+                if targetLang.code != "other" {
+                    l.append("other")
+                }
+                if targetLang.code != detected && detected != "other" && !l.contains(detected) {
+                    l.append(detected)
+                }
+                langs = l
+            }
+            let boldSuffixes = PasscodeThemePackager.boldSuffixes(for: targetBold)
+            let universal = (targetLang == .all)
+
+            await MainActor.run {
+                self.passthmFlashLog.append("⚡ Writing theme assets (\(targetVer) · \(langs.joined(separator: ", ").uppercased()) · \(targetBold.code)) into the iOS caches…")
+                self.passthmFlashProgress = 0.2
+            }
+
+            let targetDirs = PasscodeThemePackager.targetVersions(targetVer)
+                .map { "\(HotdogFS.libraryRoot)/Caches/\($0)" }
+
+            var allOk = true
+            var writtenFiles = 0
+
+            for (idx, targetPath) in targetDirs.enumerated() {
+                let targetName = (targetPath as NSString).lastPathComponent
+                await MainActor.run {
+                    self.passthmFlashLog.append("  Writing to \(targetName)…")
+                }
+
+                do {
+                    try HotdogFS.shared.createDirectory(targetPath)
+                    // The marker that makes TelephonyUI load the high-resolution assets.
+                    try HotdogFS.shared.write("\(targetPath)/_big", data: Data())
+                    for (digit, image) in keys.sorted(by: { $0.key < $1.key }) {
+                        let imgData: Data
+                        if let raw = rawKeys[digit] {
+                            imgData = raw
+                        } else if let png = image.pngData() {
+                            imgData = png
+                        } else {
+                            continue
+                        }
+                        for lang in langs {
+                            for bld in boldSuffixes {
+                                for name in PasscodeThemePackager.keypadFileNames(
+                                    digit: digit, language: lang, boldSuffix: bld, universal: universal) {
+                                    try HotdogFS.shared.write("\(targetPath)/\(name)", data: imgData)
+                                    writtenFiles += 1
+                                }
+                            }
+                        }
+                    }
+                    await MainActor.run {
+                        self.passthmFlashLog.append("  ✅ Injected into \(targetName)")
+                    }
+                } catch {
+                    allOk = false
+                    await MainActor.run {
+                        self.passthmFlashLog.append("  ⚠️ Write to \(targetName) failed: \(error.localizedDescription)")
+                    }
+                }
+
+                await MainActor.run {
+                    self.passthmFlashProgress = 0.2 + Double(idx + 1) * (0.8 / Double(targetDirs.count))
+                }
+            }
+
+            let succeeded = allOk
+            let files = writtenFiles
+            await MainActor.run {
+                if succeeded {
+                    self.passthmFlashProgress = 1.0
+                    self.passthmFlashPhase = .done(ok: true)
+                    self.passthmFlashLog.append("🎉 Passcode theme applied (\(files) files)! Lock your iPhone to see it.")
+                    self.successAlertMessage = "Passcode theme successfully applied!\n\nLock your iPhone (or restart) to see your new passcode keypad."
+                    self.showSuccessAlert = true
+                } else {
+                    self.passthmFlashPhase = .done(ok: false)
+                    self.passthmFlashLog.append("❌ One or more theme injections failed.")
+                }
+            }
+        }
+    }
+
+    func exportPassthm() -> URL? {
+        let keys = effectiveKeys
+        guard !keys.isEmpty else {
+            errorMessage = "Please configure at least one key before exporting."
+            return nil
+        }
+        do {
+            let zipData = try PasscodeThemePackager.buildPassthm(
+                keys: keys,
+                telephonyVersion: targetTelephonyVersion,
+                language: passcodeLanguageTarget,
+                bold: passcodeBoldTarget
+            )
+            let tempURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("AirCard_Custom_\(Int(Date().timeIntervalSince1970)).passthm")
+            try zipData.write(to: tempURL)
+            self.exportedThemeURL = tempURL
+            self.showShareSheet = true
+            return tempURL
+        } catch {
+            errorMessage = "Failed to export theme: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    func resetPosterPosition() {
+        posterZoom = 1.0
+        posterOffset = .zero
+        updatePosterSlicing()
+    }
+
+    func adoptThemeIntoCreator() {
+        guard let theme = loadedTheme else { return }
+        for (digit, img) in theme.keysPreview {
+            customKeys[digit] = img
+            rawIndividualImages[digit] = img
+            individualOffsets[digit] = .zero
+            individualZooms[digit] = 1.0
+        }
+        selectedKeyDigit = nil
+        sliceMode = .individualKeys
+        passcodeMode = .themeCreator
+    }
+
+    func appendLog(_ line: String) {
+        log.append(line)
+    }
+
+    // MARK: - Tendies / Wallpapers
+
+    func loadSavedTendies() {
+        if let data = UserDefaults.standard.data(forKey: "aircard.saved_tendies"),
+           let items = try? JSONDecoder().decode([TendieItem].self, from: data) {
+            self.tendieItems = items.filter { FileManager.default.fileExists(atPath: $0.fileURL.path) }
+        }
+    }
+
+    func saveTendieItems() {
+        if let data = try? JSONEncoder().encode(tendieItems) {
+            UserDefaults.standard.set(data, forKey: "aircard.saved_tendies")
+        }
+    }
+
+    func importTendieFiles(urls: [URL]) async {
+        guard !urls.isEmpty else { return }
+        for url in urls {
+            do {
+                let item = try await TendiesEngine.shared.importTendie(from: url)
+                await MainActor.run {
+                    self.tendieItems.removeAll(where: { $0.fileName == item.fileName })
+                    self.tendieItems.append(item)
+                    self.saveTendieItems()
+                }
+            } catch {
+                await MainActor.run {
+                    self.errorMessage = "Failed to import \(url.lastPathComponent): \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    func deleteTendie(item: TendieItem) {
+        try? FileManager.default.removeItem(at: item.fileURL)
+        tendieItems.removeAll(where: { $0.id == item.id })
+        saveTendieItems()
+    }
+
+    func autoDetectPosterBoardContainer(silent: Bool = false) async {
+        isDetectingContainer = true
+        defer { isDetectingContainer = false }
+        do {
+            let container = try await Task.detached {
+                try TendiesEngine.shared.detectPosterBoardContainer()
+            }.value
+            posterBoardContainer = container
+            UserDefaults.standard.set(container, forKey: "aircard.posterboard_container")
+        } catch {
+            if !silent {
+                errorMessage = "Auto-detect failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func flashSelectedTendies() async {
+        let selected = tendieItems.filter { $0.isSelected }
+        guard !selected.isEmpty else {
+            errorMessage = "No wallpapers selected to flash."
+            return
+        }
+
+        var container = posterBoardContainer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if container.isEmpty || !HotdogFS.shared.pathExists(container) {
+            do {
+                container = try await Task.detached {
+                    try TendiesEngine.shared.detectPosterBoardContainer()
+                }.value
+                posterBoardContainer = container
+                UserDefaults.standard.set(container, forKey: "aircard.posterboard_container")
+            } catch {
+                errorMessage = "The PosterBoard container could not be found: \(error.localizedDescription)"
+                return
+            }
+        }
+
+        let resetProtections = resetPBProtections
+        tendiesFlashPhase = .running
+        tendiesFlashProgress = 0
+        tendiesFlashLog = []
+
+        do {
+            try await Task.detached { [weak self] in
+                guard let self else { return }
+                try await TendiesEngine.shared.flashTendies(
+                    items: selected,
+                    containerPath: container,
+                    resetProtections: resetProtections,
+                    log: { line in
+                        Task { @MainActor in self.tendiesFlashLog.append(line) }
+                    },
+                    progress: { p in
+                        Task { @MainActor in self.tendiesFlashProgress = p }
+                    }
+                )
+            }.value
+            tendiesFlashPhase = .done(ok: true)
+            tendiesFlashProgress = 1.0
+            tendiesFlashLog.append("🎉 Wallpapers applied successfully!")
+            tendiesFlashLog.append("⚡ Triggering NeoSpring respring...")
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.isNeoSpringing = true
+                RespringHelper.triggerNeoSpring()
+            }
+        } catch {
+            tendiesFlashLog.append("❌ Error: \(error.localizedDescription)")
+            tendiesFlashPhase = .done(ok: false)
+        }
+    }
+
+    func respringDevice() {
+        tendiesFlashLog.append("⚡ Triggering NeoSpring respring...")
+        isNeoSpringing = true
+        RespringHelper.triggerNeoSpring()
+    }
+
+    func reset() {
+        cardFlashPhase = .idle
+        cardFlashProgress = 0
+        passthmFlashPhase = .idle
+        passthmFlashProgress = 0
+        tendiesFlashPhase = .idle
+        tendiesFlashProgress = 0
+        errorMessage = nil
+    }
+}
