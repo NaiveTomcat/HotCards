@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>AirCard</string>
+	<string>HotCards</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -17,7 +17,7 @@
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>cn.naivetomcat.aircard.tendies</string>
+				<string>cn.naivetomcat.hotcards.tendies</string>
 			</array>
 		</dict>
 		<dict>
@@ -29,7 +29,7 @@
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>cn.naivetomcat.aircard.passthm</string>
+				<string>cn.naivetomcat.hotcards.passthm</string>
 			</array>
 		</dict>
 	</array>
@@ -83,7 +83,7 @@
 			<key>UTTypeDescription</key>
 			<string>PosterBoard Wallpaper Archive</string>
 			<key>UTTypeIdentifier</key>
-			<string>cn.naivetomcat.aircard.tendies</string>
+			<string>cn.naivetomcat.hotcards.tendies</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
@@ -100,7 +100,7 @@
 			<key>UTTypeDescription</key>
 			<string>Passcode Theme Archive</string>
 			<key>UTTypeIdentifier</key>
-			<string>cn.naivetomcat.aircard.passthm</string>
+			<string>cn.naivetomcat.hotcards.passthm</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

@@ -1,6 +1,6 @@
 import XCTest
 import UIKit
-@testable import AirCardHotdog
+@testable import HotCards
 
 /// The image pipeline behind card skins and keypad tiles.
 final class ImageEngineTests: XCTestCase {

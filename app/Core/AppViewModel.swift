@@ -1,6 +1,6 @@
 //
 //  AppViewModel.swift
-//  AirCardHotdog
+//  HotCards
 //
 //  State and orchestration for the three features: Apple Wallet card skins,
 //  passcode dialer themes and PosterBoard wallpapers. Every file operation goes
@@ -102,7 +102,7 @@ final class AppViewModel: ObservableObject {
     /// Where Apple Wallet keeps its payment passes.
     nonisolated static let passesCardsRoot = HotdogFS.libraryRoot + "/Passes/Cards"
 
-    private let storageKeys = ["aircard.cards", "aircard-ios.cards", "savedCards"]
+    private let storageKeys = ["hotcards.cards"]
 
     init() {
         Self.shared = self
@@ -111,7 +111,7 @@ final class AppViewModel: ObservableObject {
         }
         loadSavedCards()
         scanDocumentsDirectory()
-        posterBoardContainer = UserDefaults.standard.string(forKey: "aircard.posterboard_container") ?? ""
+        posterBoardContainer = UserDefaults.standard.string(forKey: "hotcards.posterboard_container") ?? ""
         loadSavedTendies()
         refreshAccessStatus()
         // Launch argument for unattended device runs: start the access check.
@@ -204,7 +204,7 @@ final class AppViewModel: ObservableObject {
 
     // MARK: - Documents directory scanner
 
-    /// Scans the app's Documents folder (visible in Files as "On My iPhone › AirCard")
+    /// Scans the app's Documents folder (visible in Files as "On My iPhone › HotCards")
     /// for .passthm themes and .tendies wallpapers dropped by the user.
     func scanDocumentsDirectory() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -377,8 +377,8 @@ final class AppViewModel: ObservableObject {
                 unique.append(clean)
             }
         }
-        let displayNames = UserDefaults.standard.dictionary(forKey: "aircard.cardDisplayNames") as? [String: String] ?? [:]
-        let networks = UserDefaults.standard.dictionary(forKey: "aircard.cardPaymentNetworks") as? [String: String] ?? [:]
+        let displayNames = UserDefaults.standard.dictionary(forKey: "hotcards.cardDisplayNames") as? [String: String] ?? [:]
+        let networks = UserDefaults.standard.dictionary(forKey: "hotcards.cardPaymentNetworks") as? [String: String] ?? [:]
 
         cards = unique.map { id in
             let path = Self.cardImagePath(for: id)
@@ -408,7 +408,7 @@ final class AppViewModel: ObservableObject {
 
     func saveCards() {
         let hashes = cards.map(\.id)
-        UserDefaults.standard.set(hashes, forKey: "aircard.cards")
+        UserDefaults.standard.set(hashes, forKey: "hotcards.cards")
 
         var displayNames: [String: String] = [:]
         var networks: [String: String] = [:]
@@ -420,8 +420,8 @@ final class AppViewModel: ObservableObject {
                 networks[card.id] = n
             }
         }
-        UserDefaults.standard.set(displayNames, forKey: "aircard.cardDisplayNames")
-        UserDefaults.standard.set(networks, forKey: "aircard.cardPaymentNetworks")
+        UserDefaults.standard.set(displayNames, forKey: "hotcards.cardDisplayNames")
+        UserDefaults.standard.set(networks, forKey: "hotcards.cardPaymentNetworks")
     }
 
     func updateCardName(id: String, newName: String) {
@@ -865,7 +865,7 @@ final class AppViewModel: ObservableObject {
                 bold: passcodeBoldTarget
             )
             let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("AirCard_Custom_\(Int(Date().timeIntervalSince1970)).passthm")
+                .appendingPathComponent("HotCards_Custom_\(Int(Date().timeIntervalSince1970)).passthm")
             try zipData.write(to: tempURL)
             self.exportedThemeURL = tempURL
             self.showShareSheet = true
@@ -902,7 +902,7 @@ final class AppViewModel: ObservableObject {
     // MARK: - Tendies / Wallpapers
 
     func loadSavedTendies() {
-        if let data = UserDefaults.standard.data(forKey: "aircard.saved_tendies"),
+        if let data = UserDefaults.standard.data(forKey: "hotcards.saved_tendies"),
            let items = try? JSONDecoder().decode([TendieItem].self, from: data) {
             self.tendieItems = items.filter { FileManager.default.fileExists(atPath: $0.fileURL.path) }
         }
@@ -910,7 +910,7 @@ final class AppViewModel: ObservableObject {
 
     func saveTendieItems() {
         if let data = try? JSONEncoder().encode(tendieItems) {
-            UserDefaults.standard.set(data, forKey: "aircard.saved_tendies")
+            UserDefaults.standard.set(data, forKey: "hotcards.saved_tendies")
         }
     }
 
@@ -946,7 +946,7 @@ final class AppViewModel: ObservableObject {
                 try TendiesEngine.shared.detectPosterBoardContainer()
             }.value
             posterBoardContainer = container
-            UserDefaults.standard.set(container, forKey: "aircard.posterboard_container")
+            UserDefaults.standard.set(container, forKey: "hotcards.posterboard_container")
         } catch {
             if !silent {
                 errorMessage = "Auto-detect failed: \(error.localizedDescription)"
@@ -968,7 +968,7 @@ final class AppViewModel: ObservableObject {
                     try TendiesEngine.shared.detectPosterBoardContainer()
                 }.value
                 posterBoardContainer = container
-                UserDefaults.standard.set(container, forKey: "aircard.posterboard_container")
+                UserDefaults.standard.set(container, forKey: "hotcards.posterboard_container")
             } catch {
                 errorMessage = "The PosterBoard container could not be found: \(error.localizedDescription)"
                 return

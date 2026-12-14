@@ -1,6 +1,6 @@
 //
 //  TendiesEngine.swift
-//  AirCard-iOS
+//  Ported from AirCard-iOS
 //
 //  Engine for parsing, extracting, and flashing PosterBoard .tendies wallpapers.
 //

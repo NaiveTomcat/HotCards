@@ -1,6 +1,6 @@
 //
 //  TendiesModel.swift
-//  AirCard-iOS
+//  Ported from AirCard-iOS
 //
 //  Models and data structures for PosterBoard .tendies wallpapers.
 //

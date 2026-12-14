@@ -1,4 +1,4 @@
-name: AirCardHotdog
+name: HotCards
 options:
   bundleIdPrefix: cn.naivetomcat
   deploymentTarget:
@@ -13,47 +13,51 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: BTQCLGS649
 
 targets:
-  AirCardHotdog:
+  HotCards:
     type: application
     platform: iOS
     sources:
       - path: app
+        excludes:
+          - "HotCards.icon"
+      - path: app/HotCards.icon
+        type: file
     dependencies:
       - package: ZIPFoundation
     settings:
       base:
-        PRODUCT_NAME: "AirCardHotdog"
-        PRODUCT_BUNDLE_IDENTIFIER: cn.naivetomcat.aircard
+        PRODUCT_NAME: "HotCards"
+        PRODUCT_BUNDLE_IDENTIFIER: cn.naivetomcat.hotcards
         INFOPLIST_FILE: app/Info.plist
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        SWIFT_OBJC_BRIDGING_HEADER: app/Hotdog/AirCardHotdog-Bridging-Header.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: HotCards
+        SWIFT_OBJC_BRIDGING_HEADER: app/Hotdog/HotCards-Bridging-Header.h
         GENERATE_INFOPLIST_FILE: NO
-  AirCardHotdogTests:
+  HotCardsTests:
     type: bundle.unit-test
     platform: iOS
     sources:
       - path: tests
     dependencies:
-      - target: AirCardHotdog
+      - target: HotCards
       - package: ZIPFoundation
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: cn.naivetomcat.aircard.tests
-        SWIFT_OBJC_BRIDGING_HEADER: app/Hotdog/AirCardHotdog-Bridging-Header.h
+        PRODUCT_BUNDLE_IDENTIFIER: cn.naivetomcat.hotcards.tests
+        SWIFT_OBJC_BRIDGING_HEADER: app/Hotdog/HotCards-Bridging-Header.h
 
 schemes:
-  AirCardHotdog:
+  HotCards:
     build:
       targets:
-        AirCardHotdog: all
+        HotCards: all
     test:
       targets:
-        - AirCardHotdogTests
+        - HotCardsTests

@@ -1,7 +1,7 @@
 import XCTest
 import UIKit
 import ZIPFoundation
-@testable import AirCardHotdog
+@testable import HotCards
 
 /// .tendies parsing: descriptor discovery, identifier randomisation and import.
 final class TendiesEngineTests: XCTestCase {

@@ -1,7 +1,7 @@
 import XCTest
 import UIKit
 import ZIPFoundation
-@testable import AirCardHotdog
+@testable import HotCards
 
 /// The .passthm archive: file names per language and weight, and the round trip
 /// through the reader.

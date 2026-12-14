@@ -1,6 +1,6 @@
 //
 //  HotdogAccess.h
-//  AirCardHotdog
+//  HotCards
 //
 //  hotd0g by Simon Münch (lostfnm), https://github.com/lostfnm/hotd0g — GPL-3.0-or-later.
 //

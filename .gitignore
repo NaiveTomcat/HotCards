@@ -6,7 +6,7 @@ xcuserdata/
 .DS_Store
 
 # Generated project (regenerate with xcodegen)
-AirCardHotdog.xcodeproj/
+HotCards.xcodeproj/
 
 # Scratch output for intermediate results
 .scratch/

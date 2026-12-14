@@ -7,20 +7,20 @@ cd "$ROOT"
 
 DERIVED="$ROOT/build/DerivedData-ipa"
 PAYLOAD="$ROOT/build/Payload"
-IPA="$ROOT/build/AirCardHotdog.ipa"
+IPA="$ROOT/build/HotCards.ipa"
 
-echo "==> Building AirCardHotdog ($CONFIG) for iOS with the BTQCLGS649 team..."
+echo "==> Building HotCards ($CONFIG) for iOS with the BTQCLGS649 team..."
 mkdir -p "$ROOT/build"
-xcodebuild -project AirCardHotdog.xcodeproj \
-    -scheme AirCardHotdog \
+xcodebuild -project HotCards.xcodeproj \
+    -scheme HotCards \
     -configuration "$CONFIG" \
     -destination 'generic/platform=iOS' \
     -derivedDataPath "$DERIVED" \
     build
 
-APP="$DERIVED/Build/Products/${CONFIG}-iphoneos/AirCardHotdog.app"
+APP="$DERIVED/Build/Products/${CONFIG}-iphoneos/HotCards.app"
 if [ ! -d "$APP" ]; then
-    echo "Error: AirCardHotdog.app not found at $APP"
+    echo "Error: HotCards.app not found at $APP"
     exit 1
 fi
 
@@ -33,11 +33,11 @@ if [ -d "$PAYLOAD" ]; then
     rm -rf "$PAYLOAD"
 fi
 mkdir -p "$PAYLOAD"
-cp -R "$APP" "$PAYLOAD/AirCardHotdog.app"
+cp -R "$APP" "$PAYLOAD/HotCards.app"
 if [ -f "$IPA" ]; then
     rm -f "$IPA"
 fi
-(cd "$ROOT/build" && zip -qr "AirCardHotdog.ipa" Payload)
+(cd "$ROOT/build" && zip -qr "HotCards.ipa" Payload)
 rm -rf "$PAYLOAD"
 
 echo "==> Done: $IPA"

@@ -1,6 +1,6 @@
 //
 //  AccessTab.swift
-//  AirCardHotdog
+//  HotCards
 //
 //  The hotd0g side of the app: service and carrier state, the access check,
 //  and the activity log. Everything else in the app depends on the grants
@@ -32,7 +32,7 @@ struct AccessTab: View {
                             Image(systemName: "creditcard.circle.fill")
                                 .font(.title2)
                                 .foregroundStyle(.blue)
-                            Text("AirCard")
+                            Text("HotCards")
                                 .font(.title2.bold())
                             Spacer()
                             Text("iOS \(osVersion.majorVersion).\(osVersion.minorVersion).\(osVersion.patchVersion)")

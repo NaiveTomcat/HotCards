@@ -1,6 +1,6 @@
 //
 //  TendiesView.swift
-//  AirCard-iOS
+//  Ported from AirCard-iOS
 //
 //  Dedicated UI for importing, previewing, and flashing PosterBoard .tendies wallpapers.
 //  Unified Form design matching Passcode Theme and Wallet Cards tabs.
@@ -120,7 +120,7 @@ struct TendiesView: View {
                             Text("No .tendies wallpapers loaded yet")
                                 .font(.subheadline)
                                 .foregroundColor(.secondary)
-                            Text("Tap 'Choose .tendies from Files' or copy wallpapers into On My iPhone › AirCard.")
+                            Text("Tap 'Choose .tendies from Files' or copy wallpapers into On My iPhone › HotCards.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                                 .multilineTextAlignment(.center)
@@ -391,7 +391,7 @@ struct TendiesDocumentPickerView: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         var contentTypes: [UTType] = []
-        if let customType = UTType("com.aircard.tendies") {
+        if let customType = UTType("cn.naivetomcat.hotcards.tendies") {
             contentTypes.append(customType)
         }
         if let extType = UTType(filenameExtension: "tendies") {

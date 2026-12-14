@@ -1,5 +1,5 @@
 import XCTest
-@testable import AirCardHotdog
+@testable import HotCards
 
 /// The bookmark surgery hotd0g relies on: replacing one record of an NSURL
 /// bookmark while every other record and the table of contents stay intact.

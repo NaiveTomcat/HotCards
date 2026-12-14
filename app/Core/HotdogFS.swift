@@ -1,6 +1,6 @@
 //
 //  HotdogFS.swift
-//  AirCardHotdog
+//  HotCards
 //
 //  File operations on paths outside the app sandbox, on top of the sandbox
 //  extensions HotdogAccess consumes. Every operation makes sure a grant covers

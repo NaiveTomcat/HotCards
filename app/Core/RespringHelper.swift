@@ -1,6 +1,6 @@
 //
 //  RespringHelper.swift
-//  AirCard-iOS
+//  Ported from AirCard-iOS
 //
 //  Respring & PosterBoard refresh implementation using NeoSpring (by @neonmodder123 & @skadz108).
 //
