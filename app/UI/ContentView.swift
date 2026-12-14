@@ -389,7 +389,8 @@ struct WalletCardView: View {
     let card: CardItem
     let cardIndex: Int
     let onToggleSelected: (Bool) -> Void
-    let onPickImage: () -> Void
+    let onChoosePhotoLibrary: () -> Void
+    let onChooseFiles: () -> Void
     let onClearImage: () -> Void
     let onDelete: () -> Void
     var onRename: ((String) -> Void)? = nil
@@ -397,6 +398,7 @@ struct WalletCardView: View {
     @State private var copied = false
     @State private var isRenaming = false
     @State private var renameText = ""
+    @State private var showSourceDialog = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -502,9 +504,23 @@ struct WalletCardView: View {
                 .frame(width: width, height: height)
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
                 .contentShape(Rectangle())
-                .onTapGesture { onPickImage() }
+                .onTapGesture { showSourceDialog = true }
             }
             .aspectRatio(1.586, contentMode: .fit)
+            // Attached to the card artwork so the dialog opens over the card that was tapped.
+            .confirmationDialog("Choose Image Source", isPresented: $showSourceDialog, titleVisibility: .visible) {
+                Button {
+                    onChoosePhotoLibrary()
+                } label: {
+                    Label("Photo Library", systemImage: "photo.on.rectangle")
+                }
+                Button {
+                    onChooseFiles()
+                } label: {
+                    Label("Choose from Files…", systemImage: "folder")
+                }
+                Button("Cancel", role: .cancel) {}
+            }
 
             // Card Controls & Meta Bar
             HStack(spacing: 8) {
@@ -722,6 +738,22 @@ struct WalletCardsTab: View {
                         Image(systemName: "ellipsis.circle")
                             .font(.title3)
                     }
+                    // Attached to the menu button so the dialog opens over it.
+                    .confirmationDialog("Choose Image Source", isPresented: $showSourceDialog, titleVisibility: .visible) {
+                        Button {
+                            isPhotosPickerPresented = true
+                        } label: {
+                            Label("Photo Library", systemImage: "photo.on.rectangle")
+                        }
+                        Button {
+                            isDocumentPickerPresented = true
+                        } label: {
+                            Label("Choose from Files…", systemImage: "folder")
+                        }
+                        Button("Cancel", role: .cancel) {
+                            activePicker = nil
+                        }
+                    }
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -736,21 +768,6 @@ struct WalletCardsTab: View {
                     vm.addCardHash(newHashText)
                     newHashText = ""
                     showAddSheet = false
-                }
-            }
-            .confirmationDialog("Choose Image Source", isPresented: $showSourceDialog, titleVisibility: .visible) {
-                Button {
-                    isPhotosPickerPresented = true
-                } label: {
-                    Label("Photo Library", systemImage: "photo.on.rectangle")
-                }
-                Button {
-                    isDocumentPickerPresented = true
-                } label: {
-                    Label("Choose from Files…", systemImage: "folder")
-                }
-                Button("Cancel", role: .cancel) {
-                    activePicker = nil
                 }
             }
             .sheet(isPresented: $isPhotosPickerPresented, onDismiss: { activePicker = nil }) {
@@ -866,9 +883,13 @@ struct WalletCardsTab: View {
                     onToggleSelected: { isSelected in
                         vm.setCardSelected(id: card.id, selected: isSelected)
                     },
-                    onPickImage: {
+                    onChoosePhotoLibrary: {
                         activePicker = .singleCard(card.id)
-                        showSourceDialog = true
+                        isPhotosPickerPresented = true
+                    },
+                    onChooseFiles: {
+                        activePicker = .singleCard(card.id)
+                        isDocumentPickerPresented = true
                     },
                     onClearImage: { vm.clearCardImage(for: card.id) },
                     onDelete: {
@@ -1359,10 +1380,81 @@ struct PasscodeTargetSection: View {
 
 // MARK: Theme Creator section
 
+/// One key row of the individual-key editor. The source dialog is attached to
+/// the row so it opens over the key that was tapped.
+private struct KeySourceRow: View {
+    let btn: KeypadButtonGeometry
+    let image: UIImage?
+    let onChoosePhotoLibrary: () -> Void
+    let onChooseFiles: () -> Void
+    let onClear: () -> Void
+
+    @State private var showSourceDialog = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(Color(uiColor: .secondarySystemBackground))
+                    .frame(width: 44, height: 44)
+                if let img = image {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 44, height: 44)
+                        .clipShape(Circle())
+                } else {
+                    Text(btn.digit)
+                        .font(.title3.bold())
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(localized("Key %@", btn.digit))
+                    .font(.subheadline.weight(.medium))
+                if !btn.letters.isEmpty {
+                    Text(btn.letters)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            if image != nil {
+                Button(role: .destructive, action: onClear) {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .font(.title3)
+                }
+                .buttonStyle(.borderless)
+            } else {
+                Image(systemName: "plus.circle.fill")
+                    .foregroundStyle(.blue)
+                    .font(.title3)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { showSourceDialog = true }
+        .confirmationDialog(localized("Choose Key %@ Image Source", btn.digit), isPresented: $showSourceDialog, titleVisibility: .visible) {
+            Button {
+                onChoosePhotoLibrary()
+            } label: {
+                Label("Photo Library", systemImage: "photo.on.rectangle")
+            }
+            Button {
+                onChooseFiles()
+            } label: {
+                Label("Choose from Files…", systemImage: "folder")
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
 struct ThemeCreatorSection: View {
     @EnvironmentObject var vm: AppViewModel
     @State private var selectedDigitForPicker: String? = nil
-    @State private var showKeySourceDialog: Bool = false
     @State private var isKeyPhotosPickerPresented: Bool = false
     @State private var isKeyDocumentPickerPresented: Bool = false
     @State private var selectedKey: [PhotosPickerItem] = []
@@ -1449,19 +1541,20 @@ struct ThemeCreatorSection: View {
                           systemImage: "photo")
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
-            }
-            .confirmationDialog("Choose Poster Image Source", isPresented: $showPosterSourceDialog, titleVisibility: .visible) {
-                Button {
-                    isPosterPhotosPickerPresented = true
-                } label: {
-                    Label("Photo Library", systemImage: "photo.on.rectangle")
+                // Attached to the button so the dialog opens over it.
+                .confirmationDialog("Choose Poster Image Source", isPresented: $showPosterSourceDialog, titleVisibility: .visible) {
+                    Button {
+                        isPosterPhotosPickerPresented = true
+                    } label: {
+                        Label("Photo Library", systemImage: "photo.on.rectangle")
+                    }
+                    Button {
+                        isPosterDocumentPickerPresented = true
+                    } label: {
+                        Label("Choose from Files…", systemImage: "folder")
+                    }
+                    Button("Cancel", role: .cancel) {}
                 }
-                Button {
-                    isPosterDocumentPickerPresented = true
-                } label: {
-                    Label("Choose from Files…", systemImage: "folder")
-                }
-                Button("Cancel", role: .cancel) {}
             }
             .photosPicker(
                 isPresented: $isPosterPhotosPickerPresented,
@@ -1568,70 +1661,19 @@ struct ThemeCreatorSection: View {
                 .foregroundStyle(.secondary)
 
             ForEach(KeypadLayout.allButtons) { btn in
-                HStack(spacing: 12) {
-                    ZStack {
-                        Circle()
-                            .fill(Color(uiColor: .secondarySystemBackground))
-                            .frame(width: 44, height: 44)
-                        if let img = vm.customKeys[btn.digit] {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 44, height: 44)
-                                .clipShape(Circle())
-                        } else {
-                            Text(btn.digit)
-                                .font(.title3.bold())
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(localized("Key %@", btn.digit))
-                            .font(.subheadline.weight(.medium))
-                        if !btn.letters.isEmpty {
-                            Text(btn.letters)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Spacer()
-
-                    if vm.customKeys[btn.digit] != nil {
-                        Button(role: .destructive) {
-                            vm.clearIndividualKey(digit: btn.digit)
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .font(.title3)
-                        }
-                        .buttonStyle(.borderless)
-                    } else {
-                        Image(systemName: "plus.circle.fill")
-                            .foregroundStyle(.blue)
-                            .font(.title3)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    selectedDigitForPicker = btn.digit
-                    showKeySourceDialog = true
-                }
-            }
-        }
-        .confirmationDialog(localized("Choose Key %@ Image Source", selectedDigitForPicker ?? ""), isPresented: $showKeySourceDialog, titleVisibility: .visible) {
-            Button {
-                isKeyPhotosPickerPresented = true
-            } label: {
-                Label("Photo Library", systemImage: "photo.on.rectangle")
-            }
-            Button {
-                isKeyDocumentPickerPresented = true
-            } label: {
-                Label("Choose from Files…", systemImage: "folder")
-            }
-            Button("Cancel", role: .cancel) {
-                selectedDigitForPicker = nil
+                KeySourceRow(
+                    btn: btn,
+                    image: vm.customKeys[btn.digit],
+                    onChoosePhotoLibrary: {
+                        selectedDigitForPicker = btn.digit
+                        isKeyPhotosPickerPresented = true
+                    },
+                    onChooseFiles: {
+                        selectedDigitForPicker = btn.digit
+                        isKeyDocumentPickerPresented = true
+                    },
+                    onClear: { vm.clearIndividualKey(digit: btn.digit) }
+                )
             }
         }
         .photosPicker(
