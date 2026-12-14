@@ -7,30 +7,6 @@
 - **hotd0g**：Simon Münch（lostfnm）公开的沙盒逃逸，适用于 iOS 15.0 至 27.3 (RC)。它通过 `siriactionsd` 的 `com.apple.siri.VoiceShortcuts.xpc` 服务解析调用方提供的书签，取得沙盒扩展，从而读写 `/private/var/mobile/Containers`、`/private/var/mobile/Media`、`/private/var/mobile/Library`。
 - **三项功能**：移植自 [AirCard-iOS](https://github.com/Mak5er/AirCard-iOS)（MIT），把原来依赖 Airlift 漏洞、配对文件和 LocalDevVPN 的文件操作换成 hotd0g 授权。
 
-## 署名
-
-HotCards 由 [NaiveTomcat](https://naivetomcat.cn) 编写，© 2026 NaiveTomcat，以 GPL-3.0-or-later 发布。上游项目的作者与许可见 [NOTICE](NOTICE)。
-
-## 图标
-
-`app/HotCards.icon` 是 Icon Composer 的分层图标（iOS 26 的 Liquid Glass 格式），由 `icon.json` 和 `Assets/` 里的 SVG 图层组成。构建时 `actool` 把它编译进 `Assets.car`，系统按浅色、深色、着色、透明四种外观渲染，低于 iOS 26 的系统使用构建时自动生成的平面图标。
-
-图层从后到前：
-
-1. **Card pane**：半透明的卡片玻璃面板，深色外观下换成深灰。
-2. **Card details**：卡片的白色描边、磁条、芯片和号码线。
-3. **Hot dog**：热狗，位于最上层。
-
-预览各外观：
-
-```bash
-IC="/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
-"$IC" app/HotCards.icon --export-image --output-file build/hotcards.png \
-  --platform iOS --rendition Default --width 1024 --height 1024 --scale 1
-```
-
-外观名称为 `Default`、`Dark`、`TintedLight`、`TintedDark`、`ClearLight`、`ClearDark`。
-
 ## 功能
 
 ### 钱包卡面
@@ -58,34 +34,39 @@ IC="/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Exe
 
 ## 本地化
 
-英文是源语言，简体中文译文在字符串目录 [app/Localizable.xcstrings](app/Localizable.xcstrings) 里，键就是英文原文。SwiftUI 里的字面量会自动查表；进度日志、提示和错误信息通过 `app/Core/Localization.swift` 的 `localized(...)` 查表，带参数的消息把格式符写在键里（整数用 `%lld`，字符串用 `%@`）。`app/zh-Hans.lproj/InfoPlist.strings` 翻译应用名和文档类型名称。要加一种语言，在 Xcode 里打开字符串目录添加即可。
+应用基于英文构建，同时提供`zh-Hans` l10n。如有需求可以新增新的本地化来提交PR。
 
 ## 构建
 
 需要 macOS、Xcode 26 以上和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
 
+工程本身不带签名团队，签名时通过 `DEVELOPMENT_TEAM` 传入你自己的团队 ID。
+
 ```bash
 xcodegen generate
 xcodebuild -project HotCards.xcodeproj -scheme HotCards \
-  -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData-device build
+  -destination 'generic/platform=iOS' -derivedDataPath build/DerivedData-device \
+  DEVELOPMENT_TEAM=XXXXXXXXXX build
 ```
-
-工程在 `project.yml` 里固定了签名团队 `BTQCLGS649`，Xcode 会选用 OU 为 `BTQCLGS649` 的 Apple Development 证书。
 
 导出 IPA：
 
 ```bash
-./build-ipa.sh
+./build-ipa.sh                              # 未签名：build/HotCards-unsigned.ipa
+DEVELOPMENT_TEAM=XXXXXXXXXX ./build-ipa.sh  # 用该团队的证书签名：build/HotCards.ipa
 ```
 
-产物是 `build/HotCards.ipa`。
+## 安装
 
-安装到设备：
+发布用的 IPA 是未签名的，安装前需要用你自己的证书签名：
 
-```bash
-xcrun devicectl device install app --device <UDID> \
-  build/DerivedData-device/Build/Products/Debug-iphoneos/HotCards.app
-```
+- **SideStore / AltStore**：在设备上用你的 Apple ID 签名并安装，免费账号每 7 天需要刷新一次。
+- **Sideloadly / Apple Configurator / Xcode**：在电脑上用开发者证书签名后安装。
+- **TrollStore**：在它支持的系统版本上可以直接安装。
+
+签名时 `application-identifier` 要与安装后的 bundle ID 一致，多数签名工具会自动处理，不要只改其中一个。hotd0g 不需要任何特殊权限，WQFiles 的说明里用免费证书测试通过。
+
+安装后打开应用，进入“访问”标签页，点“运行访问检查”。
 
 ## 测试
 
