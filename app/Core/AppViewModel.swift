@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import Photos
 import UIKit
 import SwiftUI
 
@@ -34,9 +35,26 @@ final class AppViewModel: ObservableObject {
     // MARK: - Wallet Cards tab
 
     @Published var cards: [CardItem] = []
+    @Published var cardFilter: WalletCardFilter = .cards
+    @Published var cardArtworkEpoch: Int = 0
+    @Published var isExportingCardArtwork: Bool = false
     @Published var cardFlashPhase: FlashPhase = .idle
     @Published var cardFlashProgress: Double = 0
     @Published var cardFlashLog: [String] = []
+
+    var visibleCards: [CardItem] {
+        cards.filter { cardFilter.matches($0.kind) }
+    }
+
+    var cardKindCount: Int {
+        cards.reduce(0) { $0 + ($1.kind == .card ? 1 : 0) }
+    }
+
+    var passKindCount: Int {
+        cards.reduce(0) { $0 + ($1.kind == .pass ? 1 : 0) }
+    }
+
+    private var cardScanTask: Task<Void, Never>?
 
     enum FlashPhase: Equatable {
         case idle, running, done(ok: Bool)
@@ -251,7 +269,9 @@ final class AppViewModel: ObservableObject {
     @Published var isScanningCards: Bool = false
     @Published var scanStatusText: String = ""
 
-    /// Reads the Wallet card library and merges what it finds into the list.
+    /// Reads the Wallet card library metadata and merges what it finds into the list.
+    /// Card artwork is intentionally NOT decoded here; each visible card loads its
+    /// thumbnail lazily on demand via `CardArtworkStore`.
     func scanCards() {
         guard !isScanningCards else { return }
         var t = Transaction()
@@ -262,44 +282,77 @@ final class AppViewModel: ObservableObject {
         }
         log.append(localized("Scanning %@…", Self.passesCardsRoot))
 
-        Task.detached { [weak self] in
+        cardScanTask?.cancel()
+        cardScanTask = Task.detached { [weak self] in
             guard let self else { return }
             do {
                 let entries = try HotdogFS.shared.list(Self.passesCardsRoot)
                 var ids: [String] = []
+                var seen: Set<String> = []
                 for entry in entries where entry.isDirectory && entry.name.hasSuffix(".pkpass") {
                     let id = String(entry.name.dropLast(".pkpass".count))
-                    if !id.isEmpty && !ids.contains(id) { ids.append(id) }
+                    if !id.isEmpty, seen.insert(id).inserted { ids.append(id) }
                 }
                 var discovered: [CardItem] = []
+                discovered.reserveCapacity(ids.count)
                 for id in ids {
-                    var item = CardItem(id: id, isSelected: true, isVerified: true)
+                    if Task.isCancelled { return }
                     let passDir = "\(Self.passesCardsRoot)/\(id).pkpass"
+                    var displayName: String? = nil
+                    var paymentNetwork: String? = nil
+                    var jsonObj: [String: Any]? = nil
+
                     if let data = try? HotdogFS.shared.read("\(passDir)/pass.json"),
                        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                        item.displayName = Self.passDisplayName(json)
-                        item.paymentNetwork = Self.passPaymentNetwork(json)
+                        jsonObj = json
+                        displayName = Self.passDisplayName(json)
+                        paymentNetwork = Self.passPaymentNetwork(json)
                     }
-                    for artName in ["cardBackgroundCombined@3x.png", "cardBackgroundCombined@2x.png"] {
-                        if let art = try? HotdogFS.shared.read("\(passDir)/\(artName)"),
-                           let image = ImageEngine.safeImageFromData(art, maxDimension: 512) {
-                            item.installedImage = image
-                            break
+
+                    let kind: WalletItemKind
+                    if let jsonObj, let decided = WalletPassClassifier.classifyFromJSON(jsonObj) {
+                        kind = decided
+                    } else {
+                        let hasCardFace = WalletPassClassifier.cardFaceAssetNames.contains { asset in
+                            HotdogFS.shared.pathExists("\(passDir)/\(asset)")
                         }
+                        kind = WalletPassClassifier.classify(json: jsonObj, hasCardFaceAsset: hasCardFace)
                     }
+
+                    let item = CardItem(
+                        id: id,
+                        kind: kind,
+                        displayName: displayName,
+                        paymentNetwork: paymentNetwork,
+                        isSelected: kind == .card,
+                        isVerified: true
+                    )
                     discovered.append(item)
                 }
+
+                if Task.isCancelled { return }
                 let found = discovered
+                let foundCards = found.filter { $0.kind == .card }.count
+                let foundPasses = found.filter { $0.kind == .pass }.count
                 await MainActor.run {
+                    self.cardScanTask = nil
+                    CardArtworkStore.shared.invalidateAllInstalled()
                     self.mergeDiscoveredCards(found)
+                    self.cardArtworkEpoch &+= 1
                     self.isScanningCards = false
-                    self.scanStatusText = found.isEmpty
-                        ? localized("No payment cards are in the Wallet library.")
-                        : localized("Found %lld card(s) in the Wallet library.", found.count)
-                    self.log.append(localized("Scan finished: %lld card(s).", found.count))
+                    if found.isEmpty {
+                        self.scanStatusText = localized("No payment cards are in the Wallet library.")
+                    } else if foundPasses > 0 {
+                        self.scanStatusText = localized("Found %lld card(s) and %lld pass(es) in the Wallet library.", foundCards, foundPasses)
+                    } else {
+                        self.scanStatusText = localized("Found %lld card(s) in the Wallet library.", foundCards)
+                    }
+                    self.log.append(localized("Scan finished: %lld card(s), %lld pass(es).", foundCards, foundPasses))
                 }
             } catch {
+                if Task.isCancelled { return }
                 await MainActor.run {
+                    self.cardScanTask = nil
                     self.isScanningCards = false
                     self.scanStatusText = localized("Scan failed: %@", error.localizedDescription)
                     self.log.append(localized("❌ Card scan failed: %@", error.localizedDescription))
@@ -337,7 +390,11 @@ final class AppViewModel: ObservableObject {
     private func mergeDiscoveredCards(_ discovered: [CardItem]) {
         for found in discovered {
             if let index = cards.firstIndex(where: { $0.id == found.id }) {
-                cards[index].installedImage = found.installedImage
+                let previousKind = cards[index].kind
+                cards[index].kind = found.kind
+                if previousKind != found.kind && found.kind == .pass && !cards[index].hasCustomSkin {
+                    cards[index].isSelected = false
+                }
                 if cards[index].displayName == nil { cards[index].displayName = found.displayName }
                 if cards[index].paymentNetwork == nil { cards[index].paymentNetwork = found.paymentNetwork }
             } else {
@@ -348,6 +405,8 @@ final class AppViewModel: ObservableObject {
     }
 
     func stopCardScanning() {
+        cardScanTask?.cancel()
+        cardScanTask = nil
         isScanningCards = false
         scanStatusText = localized("Scan stopped. Total cards: %lld.", cards.count)
         saveCards()
@@ -372,27 +431,28 @@ final class AppViewModel: ObservableObject {
             }
         }
         var unique: [String] = []
+        var seen: Set<String> = []
         for raw in foundHashes {
-            if let clean = CardItem.cleanCardId(raw), !unique.contains(clean) {
+            if let clean = CardItem.cleanCardId(raw), seen.insert(clean).inserted {
                 unique.append(clean)
             }
         }
         let displayNames = UserDefaults.standard.dictionary(forKey: "hotcards.cardDisplayNames") as? [String: String] ?? [:]
         let networks = UserDefaults.standard.dictionary(forKey: "hotcards.cardPaymentNetworks") as? [String: String] ?? [:]
+        let kinds = UserDefaults.standard.dictionary(forKey: "hotcards.cardKinds") as? [String: String] ?? [:]
 
         cards = unique.map { id in
+            let kind = kinds[id].flatMap(WalletItemKind.init(rawValue:)) ?? .card
             let path = Self.cardImagePath(for: id)
-            let data = try? Data(contentsOf: path)
-            // A downsampled thumbnail keeps memory low.
-            let img = data.flatMap { ImageEngine.safeImageFromData($0, maxDimension: 512) }
+            let hasCustomFile = FileManager.default.fileExists(atPath: path.path)
             return CardItem(
                 id: id,
+                kind: kind,
                 displayName: displayNames[id],
                 paymentNetwork: networks[id],
-                isSelected: true,
+                isSelected: kind == .card || hasCustomFile,
                 isVerified: true,
-                customImageData: data,
-                customImage: img
+                hasCustomSkinFile: hasCustomFile
             )
         }
     }
@@ -403,6 +463,7 @@ final class AppViewModel: ObservableObject {
             try? FileManager.default.removeItem(at: path)
         }
         cards.removeAll()
+        CardArtworkStore.shared.invalidateAll()
         saveCards()
     }
 
@@ -412,6 +473,7 @@ final class AppViewModel: ObservableObject {
 
         var displayNames: [String: String] = [:]
         var networks: [String: String] = [:]
+        var kinds: [String: String] = [:]
         for card in cards {
             if let d = card.displayName, !d.isEmpty {
                 displayNames[card.id] = d
@@ -419,9 +481,11 @@ final class AppViewModel: ObservableObject {
             if let n = card.paymentNetwork, !n.isEmpty {
                 networks[card.id] = n
             }
+            kinds[card.id] = card.kind.rawValue
         }
         UserDefaults.standard.set(displayNames, forKey: "hotcards.cardDisplayNames")
         UserDefaults.standard.set(networks, forKey: "hotcards.cardPaymentNetworks")
+        UserDefaults.standard.set(kinds, forKey: "hotcards.cardKinds")
     }
 
     func updateCardName(id: String, newName: String) {
@@ -432,16 +496,19 @@ final class AppViewModel: ObservableObject {
     }
 
     func setSkinForAllCards(image: UIImage) {
-        for card in cards where card.isSelected {
+        for card in visibleCards where card.isSelected {
             setCardImage(for: card.id, image: image)
         }
     }
 
     func selectAllCards(_ selected: Bool) {
-        guard !cards.isEmpty else { return }
+        guard !visibleCards.isEmpty else { return }
+        let filter = cardFilter
         cards = cards.map {
             var c = $0
-            c.isSelected = selected
+            if filter.matches(c.kind) {
+                c.isSelected = selected
+            }
             return c
         }
     }
@@ -452,7 +519,7 @@ final class AppViewModel: ObservableObject {
         for p in parts {
             if let clean = CardItem.cleanCardId(p),
                !cards.contains(where: { $0.id == clean }) {
-                cards.append(CardItem(id: clean, displayName: nil, paymentNetwork: nil, isSelected: true, isVerified: true))
+                cards.append(CardItem(id: clean, kind: .card, displayName: nil, paymentNetwork: nil, isSelected: true, isVerified: true))
                 added += 1
             }
         }
@@ -470,37 +537,159 @@ final class AppViewModel: ObservableObject {
             cards.removeAll { $0.id == id }
         }
         saveCards()
+        CardArtworkStore.shared.invalidateCustom(for: id)
+        CardArtworkStore.shared.invalidateInstalled(for: id)
         let path = Self.cardImagePath(for: id)
         try? FileManager.default.removeItem(at: path)
     }
 
     func clearCardImage(for cardId: String) {
         if let idx = cards.firstIndex(where: { $0.id == cardId }) {
+            cards[idx].hasCustomSkinFile = false
             cards[idx].customImage = nil
             cards[idx].customImageData = nil
+            cards[idx].customSkinRevision &+= 1
         }
+        CardArtworkStore.shared.invalidateCustom(for: cardId)
         let path = Self.cardImagePath(for: cardId)
         try? FileManager.default.removeItem(at: path)
     }
 
     func setCardImage(for cardId: String, image: UIImage) {
         guard let idx = cards.firstIndex(where: { $0.id == cardId }) else { return }
-        // A lightweight thumbnail in memory keeps the list responsive.
-        let thumb = ImageEngine.normalizeAndDownsample(image, maxDimension: 512)
-        cards[idx].customImage = thumb
-
         let actualId = cards[idx].id
+        // Cache a lightweight thumbnail immediately for snappy UI feedback.
+        let thumb = ImageEngine.normalizeAndDownsample(image, maxDimension: 512)
+        CardArtworkStore.shared.cacheCustomThumbnail(thumb, for: actualId)
+        cards[idx].hasCustomSkinFile = true
+        cards[idx].isSelected = true
+        cards[idx].customSkinRevision &+= 1
+
         let path = Self.cardImagePath(for: actualId)
-        // The full resolution PNG is generated in the background.
+        // Generate and persist the full-resolution PNG off the main thread.
         Task.detached(priority: .userInitiated) {
-            let data = ImageEngine.prepareCardImage(from: image)
-            if let data = data {
-                try? data.write(to: path)
+            if let data = ImageEngine.prepareCardImage(from: image) {
+                try? data.write(to: path, options: .atomic)
             }
-            await MainActor.run {
-                if let i = AppViewModel.shared?.cards.firstIndex(where: { $0.id == actualId }) {
-                    AppViewModel.shared?.cards[i].customImageData = data
+        }
+    }
+
+    // MARK: - Official Wallet Card Artwork Download
+
+    /// Saves the full-resolution official Wallet card artwork to the Photo Library.
+    func saveOfficialArtworkToPhotos(card: CardItem) async -> Bool {
+        do {
+            guard let artwork = await CardArtworkStore.shared.loadFullResolutionOfficialArtwork(
+                cardId: card.id,
+                passRoot: Self.passesCardsRoot
+            ) else {
+                throw CardArtworkSaveError.artworkUnavailable
+            }
+            guard let pngData = artwork.pngData() else {
+                throw CardArtworkSaveError.encodingFailed
+            }
+            try await CardArtworkStore.shared.savePNGToPhotoLibrary(pngData)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            log.append(localized("✅ Saved official artwork for %@ to Photos.", card.title))
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            log.append(localized("❌ Failed to save artwork for %@: %@", card.title, error.localizedDescription))
+            return false
+        }
+    }
+
+    /// Exports the full-resolution official Wallet card artwork via the system Share Sheet.
+    func shareOfficialArtwork(card: CardItem) async {
+        do {
+            guard let artwork = await CardArtworkStore.shared.loadFullResolutionOfficialArtwork(
+                cardId: card.id,
+                passRoot: Self.passesCardsRoot
+            ) else {
+                throw CardArtworkSaveError.artworkUnavailable
+            }
+            guard let pngData = artwork.pngData() else {
+                throw CardArtworkSaveError.encodingFailed
+            }
+            let fileName = CardArtworkExporter.sanitizedFileName(title: card.title, cardId: card.id, fileExtension: "png")
+            let url = try CardArtworkExporter.writeTemporaryExportFile(fileName: fileName, data: pngData)
+            exportedThemeURL = url
+            showShareSheet = true
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Saves the official artwork of every currently visible card/pass to Photos.
+    func saveAllVisibleArtworkToPhotos() {
+        guard !isExportingCardArtwork else { return }
+        let targets = visibleCards
+        guard !targets.isEmpty else { return }
+        isExportingCardArtwork = true
+
+        Task {
+            defer { isExportingCardArtwork = false }
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                errorMessage = CardArtworkSaveError.photoLibraryDenied.localizedDescription
+                return
+            }
+
+            var savedCount = 0
+            for card in targets {
+                guard let artwork = await CardArtworkStore.shared.loadFullResolutionOfficialArtwork(
+                    cardId: card.id,
+                    passRoot: Self.passesCardsRoot
+                ), let pngData = artwork.pngData() else { continue }
+                do {
+                    try await CardArtworkStore.shared.savePNGToPhotoLibrary(pngData)
+                    savedCount += 1
+                } catch {
+                    log.append(localized("❌ Failed to save artwork for %@: %@", card.title, error.localizedDescription))
                 }
+            }
+
+            if savedCount > 0 {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                successAlertMessage = localized("Saved official artwork for %lld card(s) to Photos.", savedCount)
+                showSuccessAlert = true
+            } else {
+                errorMessage = CardArtworkSaveError.artworkUnavailable.localizedDescription
+            }
+        }
+    }
+
+    /// Packages the official artwork of all currently visible cards/passes into a
+    /// `.zip` archive and opens the Share Sheet.
+    func exportAllVisibleArtworkZip() {
+        guard !isExportingCardArtwork else { return }
+        let targets = visibleCards
+        guard !targets.isEmpty else { return }
+        isExportingCardArtwork = true
+
+        Task {
+            defer { isExportingCardArtwork = false }
+            var entries: [(fileName: String, data: Data)] = []
+            for card in targets {
+                guard let artwork = await CardArtworkStore.shared.loadFullResolutionOfficialArtwork(
+                    cardId: card.id,
+                    passRoot: Self.passesCardsRoot
+                ), let pngData = artwork.pngData() else { continue }
+                let fileName = CardArtworkExporter.sanitizedFileName(title: card.title, cardId: card.id, fileExtension: "png")
+                entries.append((fileName: fileName, data: pngData))
+            }
+
+            guard !entries.isEmpty else {
+                errorMessage = CardArtworkSaveError.artworkUnavailable.localizedDescription
+                return
+            }
+
+            do {
+                let archiveURL = try CardArtworkExporter.buildArtworkArchive(entries: entries)
+                exportedThemeURL = archiveURL
+                showShareSheet = true
+            } catch {
+                errorMessage = localized("Failed to export card artwork: %@", error.localizedDescription)
             }
         }
     }
@@ -539,7 +728,7 @@ final class AppViewModel: ObservableObject {
                     if let d = card.customImageData, let img = UIImage(data: d) { return img }
                     let p = Self.cardImagePath(for: cleanId)
                     if let d = try? Data(contentsOf: p), let img = UIImage(data: d) { return img }
-                    return card.customImage
+                    return card.customImage ?? CardArtworkStore.shared.cachedThumbnail(cardId: cleanId, hasCustomSkin: true)
                 }()
 
                 guard let sourceImg = sourceImg else {
@@ -595,6 +784,7 @@ final class AppViewModel: ObservableObject {
                 }
 
                 successCount += 1
+                CardArtworkStore.shared.invalidateInstalled(for: cleanId)
                 await MainActor.run {
                     self.cardFlashProgress = Double(i + 1) / total
                 }
@@ -603,6 +793,7 @@ final class AppViewModel: ObservableObject {
             let succeeded = successCount
             await MainActor.run {
                 if succeeded > 0 {
+                    self.cardArtworkEpoch &+= 1
                     self.cardFlashPhase = .done(ok: true)
                     self.cardFlashProgress = 1.0
                     self.cardFlashLog.append(localized("🎉 %lld/%lld card(s) flashed! Force-close Wallet to see the changes.", succeeded, selected.count))

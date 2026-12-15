@@ -3,3 +3,4 @@
 "CFBundleDocumentTypes[1].CFBundleTypeName" = "密码键盘主题压缩包";
 "UTExportedTypeDeclarations[0].UTTypeDescription" = "PosterBoard 壁纸压缩包";
 "UTExportedTypeDeclarations[1].UTTypeDescription" = "密码键盘主题压缩包";
+"NSPhotoLibraryAddUsageDescription" = "HotCards 需要权限才能将钱包官方卡面保存到你的照片图库。";

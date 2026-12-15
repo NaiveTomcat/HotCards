@@ -7,31 +7,166 @@ import ZIPFoundation
 
 // MARK: - Models
 
+/// Whether a `.pkpass` bundle in Apple Wallet is a payment/transit/access card
+/// or a standard barcode pass (boarding pass, ticket, coupon, store/generic pass).
+enum WalletItemKind: String, Codable, Equatable {
+    case card
+    case pass
+}
+
+/// Filter for the Wallet Cards tab. Defaults to `.cards` so barcode passes do
+/// not clutter payment and transit cards.
+enum WalletCardFilter: String, CaseIterable, Identifiable {
+    case cards = "Cards"
+    case passes = "Passes"
+    case all = "All"
+
+    var id: String { rawValue }
+
+    func matches(_ kind: WalletItemKind) -> Bool {
+        switch self {
+        case .cards: return kind == .card
+        case .passes: return kind == .pass
+        case .all: return true
+        }
+    }
+}
+
+/// Classifies Apple Wallet `.pkpass` bundles into payment/access cards vs
+/// standard barcode passes and lists the artwork filenames to look up.
+enum WalletPassClassifier {
+    private static let cardTypePrefixes = [
+        "paymentpass.",
+        "secureelementpass.",
+        "accesspass.",
+        "identitypass.",
+    ]
+
+    private static let cardJSONKeys: Set<String> = [
+        "paymentNetwork",
+        "paymentCard",
+        "primaryAccountIdentifier",
+        "primaryAccountNumberSuffix",
+        "deviceAccountIdentifier",
+        "deviceAccountNumberSuffix",
+        "fpanIdentifier",
+        "associatedApplicationIdentifiers",
+        "cardType",
+        "secureElementPass",
+    ]
+
+    private static let barcodePassStyleKeys: Set<String> = [
+        "boardingPass",
+        "coupon",
+        "eventTicket",
+        "generic",
+        "storeCard",
+    ]
+
+    /// Artwork filenames specific to Apple Wallet cards, in descending quality order.
+    static let cardFaceAssetNames: [String] = [
+        "cardBackgroundCombined@3x.png",
+        "cardBackgroundCombined@2x.png",
+        "cardBackgroundCombined.png",
+        "cardBackgroundCombined.pdf",
+        "diffuse@3x.png",
+        "diffuse@2x.png",
+    ]
+
+    /// Fallback artwork filenames that may appear on standard passes or older cards.
+    static let fallbackAssetNames: [String] = [
+        "background@3x.png",
+        "background@2x.png",
+        "background.png",
+        "background.pdf",
+        "strip@3x.png",
+        "strip@2x.png",
+        "strip.png",
+        "strip.pdf",
+    ]
+
+    static let allArtworkAssetNames: [String] = cardFaceAssetNames + fallbackAssetNames
+
+    /// Returns whether `pass.json` alone conclusively classifies the pass without
+    /// needing to inspect artwork files on disk.
+    static func classifyFromJSON(_ json: [String: Any]) -> WalletItemKind? {
+        if let typeId = (json["passTypeIdentifier"] as? String)?.lowercased(),
+           cardTypePrefixes.contains(where: { typeId.hasPrefix($0) }) {
+            return .card
+        }
+
+        for key in cardJSONKeys where json[key] != nil {
+            return .card
+        }
+
+        // Standard PassKit barcode pass styles (boarding pass, coupon, event ticket,
+        // generic pass, store card). Checked before asset filenames so flashing a
+        // custom skin onto a pass does not reclassify it as a card.
+        for key in barcodePassStyleKeys where json[key] != nil {
+            return .pass
+        }
+
+        return nil
+    }
+
+    /// Classifies a `.pkpass` from its `pass.json` dictionary and whether
+    /// card-face artwork (`cardBackgroundCombined*` or `diffuse*`) is present.
+    static func classify(json: [String: Any]?, hasCardFaceAsset: Bool) -> WalletItemKind {
+        if let json {
+            if let decided = classifyFromJSON(json) {
+                return decided
+            }
+
+            if hasCardFaceAsset {
+                return .card
+            }
+
+            if let typeId = (json["passTypeIdentifier"] as? String)?.lowercased(),
+               typeId.hasPrefix("pass.") {
+                return .pass
+            }
+
+            return .card
+        }
+
+        return .card
+    }
+}
+
 struct CardItem: Identifiable, Equatable {
     let id: String
+    var kind: WalletItemKind = .card
     var isSelected: Bool = true
     var displayName: String? = nil
     var paymentNetwork: String? = nil
     var isVerified: Bool = true
-    var customImageData: Data? = nil  // Primary PNG data (1536x969)
-    var customImage: UIImage? = nil   // Fast cached UIImage for display
-    var installedImage: UIImage? = nil // Artwork currently on the device
+    var hasCustomSkinFile: Bool = false
+    var customSkinRevision: Int = 0
+    var customImageData: Data? = nil  // Optional in-memory PNG data (1536x969)
+    var customImage: UIImage? = nil   // Optional in-memory UIImage
+    var installedImage: UIImage? = nil // Optional in-memory installed artwork
 
     init(
         id: String,
+        kind: WalletItemKind = .card,
         displayName: String? = nil,
         paymentNetwork: String? = nil,
         isSelected: Bool = true,
         isVerified: Bool = true,
+        hasCustomSkinFile: Bool = false,
+        customSkinRevision: Int = 0,
         customImageData: Data? = nil,
         customImage: UIImage? = nil,
         installedImage: UIImage? = nil
     ) {
         self.id = id
+        self.kind = kind
         self.displayName = displayName
         self.paymentNetwork = paymentNetwork
         self.isSelected = isSelected
         self.isVerified = isVerified
+        self.hasCustomSkinFile = hasCustomSkinFile
+        self.customSkinRevision = customSkinRevision
         self.customImageData = customImageData
         self.customImage = customImage
         self.installedImage = installedImage
@@ -43,7 +178,7 @@ struct CardItem: Identifiable, Equatable {
 
     /// Whether a skin has been chosen for this card in the app.
     var hasCustomSkin: Bool {
-        customImage != nil || customImageData != nil
+        hasCustomSkinFile || customImage != nil || customImageData != nil
     }
 
     var title: String {
@@ -54,7 +189,7 @@ struct CardItem: Identifiable, Equatable {
             let network = localized(net)
             return net.hasSuffix("Card") ? network : localized("%@ Card", network)
         }
-        return localized("Payment Card")
+        return kind == .pass ? localized("Wallet Pass") : localized("Payment Card")
     }
 
     /// Normalizes and cleans a card identifier, stripping paths, extensions (.pkpass, .cache),
@@ -82,10 +217,13 @@ struct CardItem: Identifiable, Equatable {
 
     static func == (lhs: CardItem, rhs: CardItem) -> Bool {
         lhs.id == rhs.id &&
+        lhs.kind == rhs.kind &&
         lhs.isSelected == rhs.isSelected &&
         lhs.displayName == rhs.displayName &&
         lhs.paymentNetwork == rhs.paymentNetwork &&
         lhs.isVerified == rhs.isVerified &&
+        lhs.hasCustomSkinFile == rhs.hasCustomSkinFile &&
+        lhs.customSkinRevision == rhs.customSkinRevision &&
         lhs.customImage === rhs.customImage &&
         lhs.installedImage === rhs.installedImage &&
         (lhs.customImageData?.count == rhs.customImageData?.count)
@@ -282,6 +420,44 @@ enum ImageEngine {
             return UIImage(cgImage: cgImage)
         }
         return UIImage(data: data).map { normalizeAndDownsample($0, maxDimension: maxDimension) }
+    }
+
+    /// Renders the first page of a PDF asset (such as Suica / transit card artwork)
+    /// into a crisp bitmap capped at `maxDimension` on the longest edge.
+    static func renderPDF(_ data: Data, maxDimension: CGFloat = 1536) -> UIImage? {
+        guard let provider = CGDataProvider(data: data as CFData),
+              let document = CGPDFDocument(provider),
+              let page = document.page(at: 1) else {
+            return nil
+        }
+        let box = page.getBoxRect(.cropBox)
+        guard box.width > 0, box.height > 0 else { return nil }
+
+        let scale = maxDimension / max(box.width, box.height)
+        let targetSize = CGSize(
+            width: max(1, (box.width * scale).rounded()),
+            height: max(1, (box.height * scale).rounded())
+        )
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        format.opaque = false
+
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        return renderer.image { ctx in
+            let cg = ctx.cgContext
+            cg.interpolationQuality = .high
+            cg.translateBy(x: 0, y: targetSize.height)
+            cg.scaleBy(x: 1, y: -1)
+            let transform = page.getDrawingTransform(
+                .cropBox,
+                rect: CGRect(origin: .zero, size: targetSize),
+                rotate: 0,
+                preserveAspectRatio: true
+            )
+            cg.concatenate(transform)
+            cg.drawPDFPage(page)
+        }
     }
 
     /// Normalizes image orientation and downsamples huge camera images (48MP/RAW)

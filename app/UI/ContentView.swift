@@ -387,35 +387,77 @@ struct ContentView: View {
 
 struct WalletCardView: View {
     let card: CardItem
-    let cardIndex: Int
+    let artworkEpoch: Int
     let onToggleSelected: (Bool) -> Void
     let onChoosePhotoLibrary: () -> Void
     let onChooseFiles: () -> Void
     let onClearImage: () -> Void
+    let onSaveOfficialToPhotos: () async -> Bool
+    let onShareOfficialArtwork: () async -> Void
     let onDelete: () -> Void
     var onRename: ((String) -> Void)? = nil
 
+    @State private var displayImage: UIImage?
+    @State private var hasInstalledArtwork: Bool
+    @State private var isLoadingArtwork = false
+    @State private var isDownloadingArtwork = false
+    @State private var downloadedToPhotos = false
     @State private var copied = false
     @State private var isRenaming = false
     @State private var renameText = ""
     @State private var showSourceDialog = false
 
+    init(
+        card: CardItem,
+        artworkEpoch: Int,
+        onToggleSelected: @escaping (Bool) -> Void,
+        onChoosePhotoLibrary: @escaping () -> Void,
+        onChooseFiles: @escaping () -> Void,
+        onClearImage: @escaping () -> Void,
+        onSaveOfficialToPhotos: @escaping () async -> Bool,
+        onShareOfficialArtwork: @escaping () async -> Void,
+        onDelete: @escaping () -> Void,
+        onRename: ((String) -> Void)? = nil
+    ) {
+        self.card = card
+        self.artworkEpoch = artworkEpoch
+        self.onToggleSelected = onToggleSelected
+        self.onChoosePhotoLibrary = onChoosePhotoLibrary
+        self.onChooseFiles = onChooseFiles
+        self.onClearImage = onClearImage
+        self.onSaveOfficialToPhotos = onSaveOfficialToPhotos
+        self.onShareOfficialArtwork = onShareOfficialArtwork
+        self.onDelete = onDelete
+        self.onRename = onRename
+
+        let cachedImage = CardArtworkStore.shared.cachedThumbnail(
+            cardId: card.id,
+            hasCustomSkin: card.hasCustomSkin
+        ) ?? card.uiImage
+        let cachedInstalled = CardArtworkStore.shared.cachedHasInstalledArtwork(cardId: card.id)
+            ?? (card.installedImage != nil)
+        _displayImage = State(initialValue: cachedImage)
+        _hasInstalledArtwork = State(initialValue: cachedInstalled)
+    }
+
+    private var artworkLoadKey: String {
+        "\(card.id)|\(card.hasCustomSkin)|\(card.customSkinRevision)|\(artworkEpoch)"
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             // Realistic Apple Wallet Card Mockup (1.586 : 1 aspect ratio)
-            GeometryReader { geo in
-                let width = geo.size.width
-                let height = width / 1.586
-
-                ZStack {
-                    if let img = card.uiImage {
-                        // Custom skin applied
+            Color.clear
+                .aspectRatio(1.586, contentMode: .fit)
+                .overlay {
+                    if let img = displayImage {
+                        // Custom skin or installed official artwork
                         ZStack(alignment: .topTrailing) {
                             Image(uiImage: img)
                                 .resizable()
                                 .scaledToFill()
-                                .frame(width: width, height: height)
-                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
 
                             // Subtle Apple Wallet Card Gloss Overlay
                             LinearGradient(
@@ -423,7 +465,6 @@ struct WalletCardView: View {
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                             // Top Right Remove Button
                             if card.hasCustomSkin {
@@ -476,7 +517,7 @@ struct WalletCardView: View {
                                         .font(.system(size: 15))
                                         .foregroundStyle(.secondary.opacity(0.6))
                                     Spacer()
-                                    Image(systemName: "creditcard")
+                                    Image(systemName: card.kind == .pass ? "ticket" : "creditcard")
                                         .font(.system(size: 16))
                                         .foregroundStyle(.secondary.opacity(0.5))
                                 }
@@ -485,42 +526,44 @@ struct WalletCardView: View {
                             }
 
                             // Center Action Callout
-                            VStack(spacing: 8) {
-                                Image(systemName: "photo.badge.plus")
-                                    .font(.system(size: 32))
-                                    .foregroundStyle(.blue)
+                            if isLoadingArtwork {
+                                ProgressView()
+                            } else {
+                                VStack(spacing: 8) {
+                                    Image(systemName: "photo.badge.plus")
+                                        .font(.system(size: 32))
+                                        .foregroundStyle(.blue)
 
-                                Text("Assign Card Skin")
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(.primary)
+                                    Text("Assign Card Skin")
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(.primary)
 
-                                Text("Tap to choose photo")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                    Text("Tap to choose photo")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
                 }
-                .frame(width: width, height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
-                .contentShape(Rectangle())
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .onTapGesture { showSourceDialog = true }
-            }
-            .aspectRatio(1.586, contentMode: .fit)
-            // Attached to the card artwork so the dialog opens over the card that was tapped.
-            .confirmationDialog("Choose Image Source", isPresented: $showSourceDialog, titleVisibility: .visible) {
-                Button {
-                    onChoosePhotoLibrary()
-                } label: {
-                    Label("Photo Library", systemImage: "photo.on.rectangle")
+                // Attached to the card artwork so the dialog opens over the card that was tapped.
+                .confirmationDialog("Choose Image Source", isPresented: $showSourceDialog, titleVisibility: .visible) {
+                    Button {
+                        onChoosePhotoLibrary()
+                    } label: {
+                        Label("Photo Library", systemImage: "photo.on.rectangle")
+                    }
+                    Button {
+                        onChooseFiles()
+                    } label: {
+                        Label("Choose from Files…", systemImage: "folder")
+                    }
+                    Button("Cancel", role: .cancel) {}
                 }
-                Button {
-                    onChooseFiles()
-                } label: {
-                    Label("Choose from Files…", systemImage: "folder")
-                }
-                Button("Cancel", role: .cancel) {}
-            }
 
             // Card Controls & Meta Bar
             HStack(spacing: 8) {
@@ -543,6 +586,14 @@ struct WalletCardView: View {
                                 .padding(.vertical, 2)
                                 .background(Color.blue.opacity(0.12))
                                 .foregroundStyle(.blue)
+                                .clipShape(Capsule())
+                        } else if card.kind == .pass {
+                            Text("Pass")
+                                .font(.system(size: 9, weight: .bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.15))
+                                .foregroundStyle(.secondary)
                                 .clipShape(Capsule())
                         }
                     }
@@ -569,6 +620,51 @@ struct WalletCardView: View {
 
                 Spacer()
 
+                if hasInstalledArtwork {
+                    Menu {
+                        Button {
+                            Task {
+                                isDownloadingArtwork = true
+                                let saved = await onSaveOfficialToPhotos()
+                                isDownloadingArtwork = false
+                                if saved {
+                                    downloadedToPhotos = true
+                                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                    downloadedToPhotos = false
+                                }
+                            }
+                        } label: {
+                            Label("Save to Photos", systemImage: "photo.badge.arrow.down")
+                        }
+
+                        Button {
+                            Task {
+                                isDownloadingArtwork = true
+                                await onShareOfficialArtwork()
+                                isDownloadingArtwork = false
+                            }
+                        } label: {
+                            Label("Share / Save to Files…", systemImage: "square.and.arrow.up")
+                        }
+                    } label: {
+                        Group {
+                            if isDownloadingArtwork {
+                                ProgressView()
+                                    .scaleEffect(0.75)
+                            } else {
+                                Image(systemName: downloadedToPhotos ? "checkmark.circle.fill" : "arrow.down.circle")
+                                    .font(.system(size: 15))
+                                    .foregroundStyle(downloadedToPhotos ? .green : .blue)
+                            }
+                        }
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isDownloadingArtwork)
+                    .accessibilityLabel(Text("Download Official Artwork"))
+                }
+
                 Button {
                     renameText = card.displayName ?? ""
                     isRenaming = true
@@ -581,7 +677,7 @@ struct WalletCardView: View {
                 }
                 .buttonStyle(.plain)
 
-                if card.uiImage != nil {
+                if displayImage != nil {
                     Image(systemName: card.hasCustomSkin ? "checkmark.circle.fill" : "photo")
                         .foregroundStyle(.green)
                         .font(.system(size: 14))
@@ -607,6 +703,37 @@ struct WalletCardView: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(card.isSelected ? Color.blue.opacity(0.35) : Color.clear, lineWidth: 1.5)
         )
+        .task(id: artworkLoadKey) {
+            let cached = CardArtworkStore.shared.cachedThumbnail(
+                cardId: card.id,
+                hasCustomSkin: card.hasCustomSkin
+            )
+            let cachedAvail = CardArtworkStore.shared.cachedHasInstalledArtwork(cardId: card.id)
+            if let cached {
+                displayImage = cached
+                if let cachedAvail {
+                    hasInstalledArtwork = cachedAvail
+                    isLoadingArtwork = false
+                    return
+                }
+            } else if let cachedAvail, !card.hasCustomSkin, !cachedAvail {
+                displayImage = nil
+                hasInstalledArtwork = false
+                isLoadingArtwork = false
+                return
+            }
+
+            isLoadingArtwork = (cached == nil && displayImage == nil)
+            let result = await CardArtworkStore.shared.loadCardDisplay(
+                cardId: card.id,
+                hasCustomSkin: card.hasCustomSkin,
+                passRoot: AppViewModel.passesCardsRoot
+            )
+            guard !Task.isCancelled else { return }
+            displayImage = result.image
+            hasInstalledArtwork = result.hasInstalledArtwork
+            isLoadingArtwork = false
+        }
         .alert("Rename Card", isPresented: $isRenaming) {
             TextField("Card Name (e.g. Monobank)", text: $renameText)
             Button("Save") {
@@ -654,14 +781,35 @@ struct WalletCardsTab: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                LazyVStack(spacing: 16) {
                     scannerBanner
+
+                    if vm.isExportingCardArtwork {
+                        exportArtworkBanner
+                    }
+
+                    if !vm.cards.isEmpty {
+                        cardFilterBar
+                    }
 
                     if vm.cards.isEmpty {
                         walletEmptyState
                             .padding(.top, 40)
+                    } else if vm.visibleCards.isEmpty {
+                        filteredEmptyState
+                            .padding(.top, 32)
                     } else {
                         cardsList
+                    }
+
+                    if !vm.cardFlashLog.isEmpty {
+                        CompactLogView(
+                            title: localized("Flash Log (%lld lines)", vm.cardFlashLog.count),
+                            lines: vm.cardFlashLog,
+                            onClear: { vm.cardFlashLog.removeAll() }
+                        )
+                        .padding(.horizontal)
+                        .padding(.top, 8)
                     }
                 }
                 .padding(.vertical)
@@ -672,11 +820,15 @@ struct WalletCardsTab: View {
                 Color.clear.frame(height: 60)
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle(localized("Wallet Cards (%lld)", vm.cards.count))
+            .navigationTitle(localized("Wallet Cards (%lld)", vm.visibleCards.count))
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
-                        vm.scanCards()
+                        if vm.isScanningCards {
+                            vm.stopCardScanning()
+                        } else {
+                            vm.scanCards()
+                        }
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: vm.isScanningCards ? "stop.circle.fill" : "wave.3.left.circle")
@@ -695,25 +847,43 @@ struct WalletCardsTab: View {
                             Label("Add Card Manually", systemImage: "plus")
                         }
                         if !vm.cards.isEmpty {
-                            Button {
-                                activePicker = .bulkAll
-                                showSourceDialog = true
-                            } label: {
-                                Label("Set Skin for All Cards...", systemImage: "photo.on.rectangle.angled")
-                            }
+                            if !vm.visibleCards.isEmpty {
+                                Button {
+                                    activePicker = .bulkAll
+                                    showSourceDialog = true
+                                } label: {
+                                    Label("Set Skin for All Cards...", systemImage: "photo.on.rectangle.angled")
+                                }
 
-                            Divider()
+                                Menu {
+                                    Button {
+                                        vm.saveAllVisibleArtworkToPhotos()
+                                    } label: {
+                                        Label("Save All to Photos", systemImage: "photo.badge.arrow.down")
+                                    }
+                                    Button {
+                                        vm.exportAllVisibleArtworkZip()
+                                    } label: {
+                                        Label("Export All as ZIP…", systemImage: "doc.zipper")
+                                    }
+                                } label: {
+                                    Label("Download Official Artwork", systemImage: "arrow.down.circle")
+                                }
+                                .disabled(vm.isExportingCardArtwork)
 
-                            Button {
-                                vm.selectAllCards(true)
-                            } label: {
-                                Label("Select All", systemImage: "checkmark.circle")
-                            }
+                                Divider()
 
-                            Button {
-                                vm.selectAllCards(false)
-                            } label: {
-                                Label("Deselect All", systemImage: "circle")
+                                Button {
+                                    vm.selectAllCards(true)
+                                } label: {
+                                    Label("Select All", systemImage: "checkmark.circle")
+                                }
+
+                                Button {
+                                    vm.selectAllCards(false)
+                                } label: {
+                                    Label("Deselect All", systemImage: "circle")
+                                }
                             }
 
                             Divider()
@@ -872,51 +1042,99 @@ struct WalletCardsTab: View {
         }
     }
 
-    @ViewBuilder
-    private var cardsList: some View {
-        VStack(spacing: 16) {
-            ForEach(vm.cards, id: \.id) { card in
-                let cardIndex = vm.cards.firstIndex(where: { $0.id == card.id }) ?? 0
-                WalletCardView(
-                    card: card,
-                    cardIndex: cardIndex,
-                    onToggleSelected: { isSelected in
-                        vm.setCardSelected(id: card.id, selected: isSelected)
-                    },
-                    onChoosePhotoLibrary: {
-                        activePicker = .singleCard(card.id)
-                        isPhotosPickerPresented = true
-                    },
-                    onChooseFiles: {
-                        activePicker = .singleCard(card.id)
-                        isDocumentPickerPresented = true
-                    },
-                    onClearImage: { vm.clearCardImage(for: card.id) },
-                    onDelete: {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        vm.deleteCard(id: card.id)
-                    },
-                    onRename: { newName in
-                        vm.updateCardName(id: card.id, newName: newName)
-                    }
-                )
-                .id(card.id)
-                .transition(.asymmetric(
-                    insertion: .scale(scale: 0.95).combined(with: .opacity),
-                    removal: .scale(scale: 0.85).combined(with: .opacity)
-                ))
-            }
+    private var exportArtworkBanner: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .scaleEffect(0.85)
+            Text("Exporting official card artwork…")
+                .font(.subheadline.bold())
+                .foregroundStyle(.blue)
+            Spacer()
+        }
+        .padding(14)
+        .background(Color.blue.opacity(0.12))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .padding(.horizontal)
+    }
 
-            if !vm.cardFlashLog.isEmpty {
-                CompactLogView(
-                    title: localized("Flash Log (%lld lines)", vm.cardFlashLog.count),
-                    lines: vm.cardFlashLog,
-                    onClear: { vm.cardFlashLog.removeAll() }
-                )
-                .padding(.top, 8)
+    private var cardFilterBar: some View {
+        Picker("Filter", selection: $vm.cardFilter) {
+            Text(localized("Cards (%lld)", vm.cardKindCount)).tag(WalletCardFilter.cards)
+            Text(localized("Passes (%lld)", vm.passKindCount)).tag(WalletCardFilter.passes)
+            Text(localized("All (%lld)", vm.cards.count)).tag(WalletCardFilter.all)
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal)
+    }
+
+    private var filteredEmptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: vm.cardFilter == .passes ? "ticket" : "creditcard")
+                .font(.system(size: 44))
+                .foregroundStyle(.secondary.opacity(0.75))
+
+            Text(vm.cardFilter == .passes ? "No Passes Found" : "No Cards Found")
+                .font(.headline)
+
+            if vm.cardFilter == .cards && vm.passKindCount > 0 {
+                Text(localized("%lld pass(es) are hidden by the Cards filter.", vm.passKindCount))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Show Passes") {
+                    vm.cardFilter = .passes
+                }
+                .buttonStyle(.borderedProminent)
+            } else if vm.cardFilter == .passes && vm.cardKindCount > 0 {
+                Text(localized("%lld card(s) are hidden by the Passes filter.", vm.cardKindCount))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Show Cards") {
+                    vm.cardFilter = .cards
+                }
+                .buttonStyle(.borderedProminent)
             }
         }
-        .padding(.horizontal)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var cardsList: some View {
+        ForEach(vm.visibleCards, id: \.id) { card in
+            WalletCardView(
+                card: card,
+                artworkEpoch: vm.cardArtworkEpoch,
+                onToggleSelected: { isSelected in
+                    vm.setCardSelected(id: card.id, selected: isSelected)
+                },
+                onChoosePhotoLibrary: {
+                    activePicker = .singleCard(card.id)
+                    isPhotosPickerPresented = true
+                },
+                onChooseFiles: {
+                    activePicker = .singleCard(card.id)
+                    isDocumentPickerPresented = true
+                },
+                onClearImage: { vm.clearCardImage(for: card.id) },
+                onSaveOfficialToPhotos: {
+                    await vm.saveOfficialArtworkToPhotos(card: card)
+                },
+                onShareOfficialArtwork: {
+                    await vm.shareOfficialArtwork(card: card)
+                },
+                onDelete: {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    vm.deleteCard(id: card.id)
+                },
+                onRename: { newName in
+                    vm.updateCardName(id: card.id, newName: newName)
+                }
+            )
+            .padding(.horizontal)
+            .id(card.id)
+        }
     }
 
     @ViewBuilder
@@ -995,7 +1213,11 @@ struct WalletCardsTab: View {
 
             HStack(spacing: 12) {
                 Button {
-                    vm.scanCards()
+                    if vm.isScanningCards {
+                        vm.stopCardScanning()
+                    } else {
+                        vm.scanCards()
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Spacer()
