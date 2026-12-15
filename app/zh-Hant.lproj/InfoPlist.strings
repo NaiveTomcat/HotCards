@@ -1,0 +1,6 @@
+"CFBundleDisplayName" = "HotCards";
+"CFBundleDocumentTypes[0].CFBundleTypeName" = "PosterBoard 桌布壓縮檔";
+"CFBundleDocumentTypes[1].CFBundleTypeName" = "密碼鍵盤主題壓縮檔";
+"UTExportedTypeDeclarations[0].UTTypeDescription" = "PosterBoard 桌布壓縮檔";
+"UTExportedTypeDeclarations[1].UTTypeDescription" = "密碼鍵盤主題壓縮檔";
+"NSPhotoLibraryAddUsageDescription" = "HotCards 需要權限才能將錢包官方卡面儲存到你的「照片」圖庫。";
