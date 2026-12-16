@@ -1301,6 +1301,7 @@ struct AddCardSheet: View {
 struct PasscodeThemeTab: View {
     @EnvironmentObject var vm: AppViewModel
     @State private var showCredits = false
+    @State private var showResetConfirmation = false
 
     var body: some View {
         NavigationStack {
@@ -1319,6 +1320,34 @@ struct PasscodeThemeTab: View {
                     ApplyThemeSection()
                 } else {
                     ThemeCreatorSection()
+                }
+
+                // Restore default keypad
+                Section {
+                    Button(role: .destructive) {
+                        showResetConfirmation = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Spacer()
+                            if vm.isResettingPasscodeKeypad {
+                                ProgressView()
+                                    .scaleEffect(0.85)
+                                Text("Resetting Keypad…")
+                            } else {
+                                Image(systemName: "arrow.counterclockwise")
+                                Text("Reset Keypad to Default")
+                            }
+                            Spacer()
+                        }
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 44)
+                    }
+                    .disabled(vm.isResettingPasscodeKeypad || vm.passthmFlashPhase == .running)
+                } header: {
+                    Text("Restore Default Keypad")
+                } footer: {
+                    Text("Deletes cached keypad images in TelephonyUI-10, -9, and -8 so iOS regenerates the stock passcode keypad after locking or restarting.")
                 }
 
                 // Flash log
@@ -1348,6 +1377,14 @@ struct PasscodeThemeTab: View {
             }
             .sheet(isPresented: $showCredits) {
                 CreditsSheet()
+            }
+            .alert("Reset Keypad to Default?", isPresented: $showResetConfirmation) {
+                Button("Reset", role: .destructive) {
+                    vm.resetPasscodeKeypadToDefault()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This removes all cached keypad images from TelephonyUI-10, -9, and -8 so iOS regenerates the original passcode keypad. Lock or restart your iPhone afterward.")
             }
             .onAppear { vm.scanDocumentsDirectory() }
         }

@@ -144,4 +144,73 @@ final class TendiesEngineTests: XCTestCase {
             // The unzip error is what the caller reports.
         }
     }
+
+    private func localEntries(at dir: String) throws -> [HotdogEntry] {
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir)
+        return names.map { name in
+            let full = (dir as NSString).appendingPathComponent(name)
+            var isDir: ObjCBool = false
+            FileManager.default.fileExists(atPath: full, isDirectory: &isDir)
+            return HotdogEntry(name: name, path: full, isDirectory: isDir.boolValue, isSymbolicLink: false, size: 0)
+        }
+    }
+
+    private func isLocalDir(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    func testFindPosterBoardContainerViaDataStoreWithoutMetadata() throws {
+        let other = workDir.appendingPathComponent("AAAA-OTHER")
+        let poster = workDir.appendingPathComponent("BBBB-POSTER")
+        try FileManager.default.createDirectory(at: other.appendingPathComponent("Library/Preferences"),
+                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: poster.appendingPathComponent("Library/Application Support/PRBPosterExtensionDataStore/61"),
+                                                withIntermediateDirectories: true)
+
+        let found = try TendiesEngine.findPosterBoardContainer(
+            in: workDir.path,
+            list: localEntries,
+            isDirectory: isLocalDir,
+            pathExists: { FileManager.default.fileExists(atPath: $0) },
+            readFile: { _ in nil } // Simulates root-only 0600 metadata plist on iOS
+        )
+        XCTAssertEqual(found, poster.path)
+    }
+
+    func testFindPosterBoardContainerViaPreferencesFallback() throws {
+        let poster = workDir.appendingPathComponent("CCCC-PREFS")
+        let prefs = poster.appendingPathComponent("Library/Preferences")
+        try FileManager.default.createDirectory(at: prefs, withIntermediateDirectories: true)
+        try Data().write(to: prefs.appendingPathComponent("com.apple.PosterBoard.plist"))
+
+        let found = try TendiesEngine.findPosterBoardContainer(
+            in: workDir.path,
+            list: localEntries,
+            isDirectory: isLocalDir,
+            pathExists: { FileManager.default.fileExists(atPath: $0) },
+            readFile: { _ in nil }
+        )
+        XCTAssertEqual(found, poster.path)
+    }
+
+    func testFindPosterBoardContainerViaReadableMetadataFallback() throws {
+        let poster = workDir.appendingPathComponent("DDDD-META")
+        try FileManager.default.createDirectory(at: poster, withIntermediateDirectories: true)
+        let meta = try PropertyListSerialization.data(
+            fromPropertyList: ["MCMMetadataIdentifier": "com.apple.PosterBoard"],
+            format: .binary,
+            options: 0
+        )
+        try meta.write(to: poster.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
+
+        let found = try TendiesEngine.findPosterBoardContainer(
+            in: workDir.path,
+            list: localEntries,
+            isDirectory: isLocalDir,
+            pathExists: { FileManager.default.fileExists(atPath: $0) },
+            readFile: { try? Data(contentsOf: URL(fileURLWithPath: $0)) }
+        )
+        XCTAssertEqual(found, poster.path)
+    }
 }

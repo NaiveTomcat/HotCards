@@ -84,6 +84,7 @@ final class AppViewModel: ObservableObject {
     @Published var passthmFlashPhase: FlashPhase = .idle
     @Published var passthmFlashProgress: Double = 0
     @Published var passthmFlashLog: [String] = []
+    @Published var isResettingPasscodeKeypad: Bool = false
 
     // MARK: - Tendies / Wallpapers tab
 
@@ -905,6 +906,59 @@ final class AppViewModel: ObservableObject {
         passthmFlashPhase = .idle
         passthmFlashProgress = 0
         passthmFlashLog.removeAll()
+    }
+
+    /// Deletes cached keypad assets in TelephonyUI-10, -9, and -8 so iOS
+    /// regenerates the stock default passcode keypad.
+    func resetPasscodeKeypadToDefault() {
+        guard !isResettingPasscodeKeypad, passthmFlashPhase != .running else { return }
+        isResettingPasscodeKeypad = true
+        passthmFlashLog.removeAll()
+        errorMessage = nil
+        passthmFlashLog.append(localized("🔄 Clearing custom keypad caches (TelephonyUI-10, -9, -8)…"))
+
+        Task.detached { [weak self] in
+            guard let self else { return }
+            let cachesRoot = "\(HotdogFS.libraryRoot)/Caches"
+            do {
+                try HotdogFS.shared.ensureAccess(cachesRoot)
+                let result = try PasscodeThemePackager.clearKeypadCaches(
+                    in: cachesRoot,
+                    isDirectory: { HotdogFS.shared.isDirectory($0) },
+                    list: { try HotdogFS.shared.list($0) },
+                    remove: { try HotdogFS.shared.remove($0) },
+                    log: { line in
+                        Task { @MainActor in self.passthmFlashLog.append(line) }
+                    }
+                )
+                await MainActor.run {
+                    self.isResettingPasscodeKeypad = false
+                    if result.failedFiles > 0 {
+                        self.passthmFlashPhase = .done(ok: false)
+                        let msg = localized("Cleared %lld file(s), but %lld file(s) could not be removed. Check the Access tab and try again.", result.removedFiles, result.failedFiles)
+                        self.passthmFlashLog.append("⚠️ " + msg)
+                        self.errorMessage = msg
+                    } else if result.removedFiles > 0 {
+                        self.passthmFlashPhase = .done(ok: true)
+                        self.passthmFlashLog.append(localized("🎉 Cleared %lld cached keypad file(s). Lock or restart your iPhone to regenerate the default keypad.", result.removedFiles))
+                        self.successAlertMessage = localized("Cleared %lld cached keypad file(s)!\n\nLock your iPhone (or restart) to regenerate the default iOS passcode keypad.", result.removedFiles)
+                        self.showSuccessAlert = true
+                    } else {
+                        self.passthmFlashPhase = .done(ok: true)
+                        self.passthmFlashLog.append(localized("ℹ️ No cached keypad files were found. Your passcode keypad is already clean."))
+                        self.successAlertMessage = localized("No custom keypad cache files were found.\n\nIf a previous theme is still visible, restart your iPhone to refresh the system cache.")
+                        self.showSuccessAlert = true
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.isResettingPasscodeKeypad = false
+                    self.passthmFlashPhase = .done(ok: false)
+                    self.passthmFlashLog.append(localized("❌ Reset failed: %@", error.localizedDescription))
+                    self.errorMessage = localized("Failed to reset passcode keypad: %@", error.localizedDescription)
+                }
+            }
+        }
     }
 
     // MARK: - Passthm Flash

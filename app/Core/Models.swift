@@ -726,9 +726,60 @@ extension PhotosPickerItem {
     }
 }
 
+struct PasscodeCacheResetResult: Equatable {
+    let inspectedDirectories: Int
+    let removedFiles: Int
+    let failedFiles: Int
+}
+
 // MARK: - PasscodeThemePackager (.passthm archive and its file names)
 
 enum PasscodeThemePackager {
+
+    static let allCacheVersions: [String] = ["TelephonyUI-10", "TelephonyUI-9", "TelephonyUI-8"]
+
+    /// Clears cached keypad files inside existing `TelephonyUI-*` directories
+    /// (preserving the directories themselves) so iOS regenerates the default
+    /// passcode keypad on next lock or restart.
+    static func clearKeypadCaches(
+        in cachesRoot: String,
+        versions: [String] = allCacheVersions,
+        isDirectory: (String) -> Bool,
+        list: (String) throws -> [HotdogEntry],
+        remove: (String) throws -> Void,
+        log: (String) -> Void = { _ in }
+    ) throws -> PasscodeCacheResetResult {
+        var inspectedDirectories = 0
+        var removedFiles = 0
+        var failedFiles = 0
+
+        for version in versions {
+            let dir = "\(cachesRoot)/\(version)"
+            guard isDirectory(dir) else { continue }
+            inspectedDirectories += 1
+            let entries = try list(dir)
+            var dirRemoved = 0
+            for entry in entries where !entry.isDirectory {
+                do {
+                    try remove(entry.path)
+                    removedFiles += 1
+                    dirRemoved += 1
+                } catch {
+                    failedFiles += 1
+                    log(localized("  ⚠️ Could not remove %@: %@", entry.name, error.localizedDescription))
+                }
+            }
+            if dirRemoved > 0 {
+                log(localized("  ✅ Cleared %lld cached file(s) from %@", dirRemoved, version))
+            }
+        }
+
+        return PasscodeCacheResetResult(
+            inspectedDirectories: inspectedDirectories,
+            removedFiles: removedFiles,
+            failedFiles: failedFiles
+        )
+    }
 
     /// The TelephonyUI cache file names one keypad image is installed under:
     /// the blank-subtext variant, the Latin subtext and its spaceless spelling,

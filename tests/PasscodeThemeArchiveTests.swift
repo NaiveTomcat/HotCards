@@ -106,4 +106,45 @@ final class PasscodeThemeArchiveTests: XCTestCase {
         XCTAssertEqual(PasscodeThemeReader.extractDigit(from: "ru-9-Ь Э Ю Я--white.png"), "9")
         XCTAssertNil(PasscodeThemeReader.extractDigit(from: "_big"))
     }
+
+    func testClearKeypadCachesDeletesFilesAndPreservesDirectories() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CachesReset_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let v10 = root.appendingPathComponent("TelephonyUI-10", isDirectory: true)
+        let v9 = root.appendingPathComponent("TelephonyUI-9", isDirectory: true)
+        let nestedDir = v10.appendingPathComponent("KeepSubdir", isDirectory: true)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: v9, withIntermediateDirectories: true)
+
+        try Data().write(to: v10.appendingPathComponent("_big"))
+        try Data("png".utf8).write(to: v10.appendingPathComponent("en-1---white.png"))
+        try Data("png".utf8).write(to: v9.appendingPathComponent("en-2-A B C--white-bold.png"))
+
+        let result = try PasscodeThemePackager.clearKeypadCaches(
+            in: root.path,
+            isDirectory: { path in
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+            },
+            list: { dir in
+                try FileManager.default.contentsOfDirectory(atPath: dir).map { name in
+                    let full = (dir as NSString).appendingPathComponent(name)
+                    var isDir: ObjCBool = false
+                    FileManager.default.fileExists(atPath: full, isDirectory: &isDir)
+                    return HotdogEntry(name: name, path: full, isDirectory: isDir.boolValue, isSymbolicLink: false, size: 0)
+                }
+            },
+            remove: { try FileManager.default.removeItem(atPath: $0) }
+        )
+
+        XCTAssertEqual(result, PasscodeCacheResetResult(inspectedDirectories: 2, removedFiles: 3, failedFiles: 0))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: v10.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: v9.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: nestedDir.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: v10.appendingPathComponent("_big").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: v10.appendingPathComponent("en-1---white.png").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: v9.appendingPathComponent("en-2-A B C--white-bold.png").path))
+    }
 }

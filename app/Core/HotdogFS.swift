@@ -157,6 +157,10 @@ final class HotdogFS {
         return (st.st_mode & S_IFMT) == S_IFDIR
     }
 
+    func isReadable(_ path: String) -> Bool {
+        access(Self.canonical(path), R_OK) == 0
+    }
+
     func isWritable(_ path: String) -> Bool {
         access(Self.canonical(path), W_OK) == 0
     }

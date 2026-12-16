@@ -174,22 +174,98 @@ public final class TendiesEngine {
 
     // MARK: - Auto-detect PosterBoard Container
 
-    /// Finds the data container of com.apple.PosterBoard by reading every
-    /// container's metadata plist. Blocks until done; call it off the main thread.
+    /// Finds the data container of `com.apple.PosterBoard`.
+    /// Blocks until done; call it off the main thread.
+    ///
+    /// On iOS, `.com.apple.mobile_container_manager.metadata.plist` is usually
+    /// root-only (`0600`) and unreadable from a `mobile` process, so detection
+    /// prefers PosterBoard's own files and directories (`PRBPosterExtensionDataStore`,
+    /// preferences and caches) and falls back to readable metadata plists.
     public func detectPosterBoardContainer() throws -> String {
-        let root = "\(HotdogFS.containersRoot)/Data/Application"
-        for entry in try HotdogFS.shared.list(root) where entry.isDirectory {
-            let metadata = "\(entry.path)/.com.apple.mobile_container_manager.metadata.plist"
-            guard let data = try? HotdogFS.shared.read(metadata),
-                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-                  let identifier = plist["MCMMetadataIdentifier"] as? String else { continue }
-            if identifier == "com.apple.PosterBoard" { return entry.path }
+        let primaryRoot = "\(HotdogFS.containersRoot)/Data/Application"
+        if let found = try Self.findPosterBoardContainer(
+            in: primaryRoot,
+            list: { try HotdogFS.shared.list($0) },
+            isDirectory: { HotdogFS.shared.isDirectory($0) },
+            pathExists: { HotdogFS.shared.pathExists($0) },
+            readFile: { path in
+                guard HotdogFS.shared.isReadable(path) else { return nil }
+                return try? HotdogFS.shared.read(path)
+            }
+        ) {
+            return found
         }
+
+        let fallbackRoots = [
+            "\(HotdogFS.containersRoot)/Data/System",
+            "\(HotdogFS.containersRoot)/Data/InternalDaemon",
+        ]
+        for root in fallbackRoots where HotdogFS.shared.isDirectory(root) {
+            if let found = try? Self.findPosterBoardContainer(
+                in: root,
+                list: { try HotdogFS.shared.list($0) },
+                isDirectory: { HotdogFS.shared.isDirectory($0) },
+                pathExists: { HotdogFS.shared.pathExists($0) },
+                readFile: { path in
+                    guard HotdogFS.shared.isReadable(path) else { return nil }
+                    return try? HotdogFS.shared.read(path)
+                }
+            ) {
+                return found
+            }
+        }
+
         throw NSError(
             domain: "TendiesEngine",
             code: 2,
-            userInfo: [NSLocalizedDescriptionKey: localized("No container of com.apple.PosterBoard was found under %@.", root)]
+            userInfo: [NSLocalizedDescriptionKey: localized("No container of com.apple.PosterBoard was found under %@.", primaryRoot)]
         )
+    }
+
+    static func findPosterBoardContainer(
+        in root: String,
+        list: (String) throws -> [HotdogEntry],
+        isDirectory: (String) -> Bool,
+        pathExists: (String) -> Bool,
+        readFile: (String) -> Data?
+    ) throws -> String? {
+        let directories = try list(root).filter(\.isDirectory)
+
+        // 1. Highest-confidence structural signature unique to com.apple.PosterBoard.
+        for entry in directories {
+            if isDirectory("\(entry.path)/Library/Application Support/PRBPosterExtensionDataStore") {
+                return entry.path
+            }
+        }
+
+        // 2. Secondary PosterBoard-specific preference/cache paths.
+        let secondaryFiles = [
+            "Library/Preferences/com.apple.PosterBoard.plist",
+            "Library/Preferences/com.apple.PosterBoard.unprotectedUserDefaults.plist",
+        ]
+        let secondaryDirs = [
+            "Library/Caches/com.apple.PosterBoard",
+            "Library/Application Support/com.apple.PosterBoard",
+        ]
+        for entry in directories {
+            if secondaryFiles.contains(where: { pathExists("\(entry.path)/\($0)") }) ||
+               secondaryDirs.contains(where: { isDirectory("\(entry.path)/\($0)") }) {
+                return entry.path
+            }
+        }
+
+        // 3. Fallback to container manager metadata when readable.
+        for entry in directories {
+            let metadata = "\(entry.path)/.com.apple.mobile_container_manager.metadata.plist"
+            guard let data = readFile(metadata),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+                  let identifier = plist["MCMMetadataIdentifier"] as? String else { continue }
+            if identifier == "com.apple.PosterBoard" {
+                return entry.path
+            }
+        }
+
+        return nil
     }
 
     // MARK: - Flash Tendies to Device
