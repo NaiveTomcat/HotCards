@@ -22,3 +22,6 @@ Attributions
 - ZIPFoundation by weichsel, https://github.com/weichsel/ZIPFoundation — MIT.
 - NeoSpring by rooootdev, https://github.com/rooootdev/neospring — the WebKit
   respring method.
+- Nugget by leminlimez, https://github.com/leminlimez/Nugget —
+  GPL-3.0-or-later. app/Resources/PosterBoard/ holds three instance
+  configuration files from it.

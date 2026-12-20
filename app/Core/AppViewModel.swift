@@ -1206,18 +1206,12 @@ final class AppViewModel: ObservableObject {
             return
         }
 
-        var container = posterBoardContainer.trimmingCharacters(in: .whitespacesAndNewlines)
-        if container.isEmpty || !HotdogFS.shared.pathExists(container) {
-            do {
-                container = try await Task.detached {
-                    try TendiesEngine.shared.detectPosterBoardContainer()
-                }.value
-                posterBoardContainer = container
-                UserDefaults.standard.set(container, forKey: "hotcards.posterboard_container")
-            } catch {
-                errorMessage = localized("The PosterBoard container could not be found: %@", error.localizedDescription)
-                return
-            }
+        let container: String
+        do {
+            container = try await resolvePosterBoardContainer()
+        } catch {
+            errorMessage = localized("The PosterBoard container could not be found: %@", error.localizedDescription)
+            return
         }
 
         let resetProtections = resetPBProtections
@@ -1253,6 +1247,62 @@ final class AppViewModel: ObservableObject {
             tendiesFlashLog.append(localized("❌ Error: %@", error.localizedDescription))
             tendiesFlashPhase = .done(ok: false)
         }
+    }
+
+    /// Removes the second copies of descriptors that earlier versions wrote
+    /// into the modern extension folders. PosterBoard traps while it loads its
+    /// data store while those exist, so the wallpaper picker cannot open.
+    func removeDuplicateWallpaperDescriptors() async {
+        let container: String
+        do {
+            container = try await resolvePosterBoardContainer()
+        } catch {
+            errorMessage = localized("The PosterBoard container could not be found: %@", error.localizedDescription)
+            return
+        }
+
+        tendiesFlashPhase = .running
+        tendiesFlashProgress = 0
+        tendiesFlashLog = []
+
+        do {
+            let removed = try await Task.detached { [weak self] in
+                guard let self else { return 0 }
+                return try TendiesEngine.shared.removeDuplicateDescriptors(
+                    containerPath: container,
+                    log: { line in
+                        Task { @MainActor in self.tendiesFlashLog.append(line) }
+                    }
+                )
+            }.value
+            tendiesFlashPhase = .done(ok: true)
+            tendiesFlashProgress = 1.0
+            guard removed > 0 else { return }
+            tendiesFlashLog.append(localized("⚡ Triggering NeoSpring respring..."))
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                self?.isNeoSpringing = true
+                RespringHelper.triggerNeoSpring()
+            }
+        } catch {
+            tendiesFlashLog.append(localized("❌ Error: %@", error.localizedDescription))
+            tendiesFlashPhase = .done(ok: false)
+        }
+    }
+
+    /// The stored container path when it still exists, otherwise a fresh
+    /// detection that is stored for the next time.
+    private func resolvePosterBoardContainer() async throws -> String {
+        let stored = posterBoardContainer.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !stored.isEmpty && HotdogFS.shared.pathExists(stored) {
+            return stored
+        }
+        let detected = try await Task.detached {
+            try TendiesEngine.shared.detectPosterBoardContainer()
+        }.value
+        posterBoardContainer = detected
+        UserDefaults.standard.set(detected, forKey: "hotcards.posterboard_container")
+        return detected
     }
 
     func respringDevice() {

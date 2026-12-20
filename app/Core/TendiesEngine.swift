@@ -8,6 +8,7 @@
 import UIKit
 import Foundation
 import ZIPFoundation
+import SQLite3
 
 public final class TendiesEngine {
     public static let shared = TendiesEngine()
@@ -114,7 +115,7 @@ public final class TendiesEngine {
 
         // Use findDescriptorsWithExtensions to get accurate descriptor count and poster type
         let foundDescriptors = findDescriptorsWithExtensions(in: tempExtractDir, defaultExt: "com.apple.WallpaperKit.CollectionsPoster")
-        descriptorCount = max(foundDescriptors.count, 1)
+        descriptorCount = foundDescriptors.count
 
         if let first = foundDescriptors.first {
             if first.ext == "com.apple.MercuryPoster" || first.ext == "com.apple.Posters.MercuryPosterApp" {
@@ -124,8 +125,8 @@ public final class TendiesEngine {
             } else {
                 posterType = isContainer ? .container : .collections
             }
-        } else if isContainer {
-            posterType = .container
+        } else {
+            posterType = isContainer ? .container : .collections
         }
 
         // Pick best preview image
@@ -282,20 +283,11 @@ public final class TendiesEngine {
             return
         }
 
-        var normalizedContainer = containerPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if normalizedContainer.hasSuffix("/") {
-            normalizedContainer = String(normalizedContainer.dropLast())
-        }
-        if normalizedContainer.isEmpty {
-            throw NSError(
-                domain: "TendiesEngine",
-                code: 1,
-                userInfo: [NSLocalizedDescriptionKey: localized("PosterBoard Container path is required.")]
-            )
-        }
+        let normalizedContainer = try Self.normalizedContainerPath(containerPath)
 
         let majorVer = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let defaultStructureVersion = (majorVer <= 16) ? "59" : "61"
+        let useConfigurations = majorVer >= Self.configurationMinimumMajorVersion
         let storeRoot = "\(normalizedContainer)/Library/Application Support/PRBPosterExtensionDataStore"
         // Every structure version the device already has receives the
         // descriptors; a device without any gets the default for its iOS release.
@@ -309,9 +301,32 @@ public final class TendiesEngine {
             structureVersions = [defaultStructureVersion]
         }
 
+        // PosterBoard indexes every poster by UUID while it loads the data
+        // store and traps when it meets the same UUID twice. Earlier versions
+        // wrote a second copy of every descriptor into the modern extension
+        // folders, and PosterBoard cannot start with those in place.
+        let duplicates = try Self.findDuplicateDescriptors(
+            in: storeRoot,
+            list: { try HotdogFS.shared.list($0) },
+            isDirectory: { HotdogFS.shared.isDirectory($0) }
+        )
+        guard duplicates.isEmpty else {
+            throw NSError(
+                domain: "TendiesEngine",
+                code: 3,
+                userInfo: [NSLocalizedDescriptionKey: localized("PosterBoard still holds %lld duplicate descriptor(s) from an earlier flash; remove them before flashing again.", duplicates.count)]
+            )
+        }
+
         log(localized("🚀 Starting PosterBoard injection into %@", normalizedContainer))
         log(localized("ℹ️ Target PosterBoard structure version(s): %@ (iOS %lld)", structureVersions.joined(separator: ", "), majorVer))
+        if useConfigurations {
+            log(localized("ℹ️ Installing as user configurations (iOS %lld)", majorVer))
+        }
 
+        let templates = useConfigurations ? try Self.instanceTemplates() : []
+        let destinationFolder = useConfigurations ? "configurations" : "descriptors"
+        var registrations: [PosterRegistration] = []
         let totalItems = Double(items.count)
 
         for (itemIndex, item) in items.enumerated() {
@@ -333,6 +348,13 @@ public final class TendiesEngine {
 
             log(localized("  🖼 Locating wallpaper descriptors…"))
             let descriptors = findDescriptorsWithExtensions(in: tempStageDir, defaultExt: item.posterType.extensionBundleId)
+            guard !descriptors.isEmpty else {
+                throw NSError(
+                    domain: "TendiesEngine",
+                    code: 7,
+                    userInfo: [NSLocalizedDescriptionKey: localized("No wallpaper descriptors found in '%@'", item.name)]
+                )
+            }
             log(localized("  ✨ Found %lld descriptor(s) to install", descriptors.count))
 
             for (descIndex, descItem) in descriptors.enumerated() {
@@ -343,78 +365,338 @@ public final class TendiesEngine {
                 // Update plist identifiers for templates/videos without suggestionMetadata
                 updatePlistIdentifiers(in: descItem.url, randomizedID: randomizedID)
 
-                // 1. Primary destination: matches descriptor extension bundle ID
+                // The descriptor goes into the extension folder it was packaged
+                // for, and nowhere else: a wallpaper UUID exists once per data
+                // store, and a second copy under another extension folder makes
+                // PosterBoard trap in +[PFPosterCollection postersByUUID:].
                 for version in structureVersions {
-                    let primaryParentDir = "\(storeRoot)/\(version)/Extensions/\(descItem.ext)/descriptors"
+                    let parentDir = "\(storeRoot)/\(version)/Extensions/\(descItem.ext)/\(destinationFolder)"
                     try injectDescriptorFolder(
                         folderURL: descItem.url,
-                        targetParentDir: primaryParentDir,
+                        targetParentDir: parentDir,
                         destName: targetUUID,
                         log: log
                     )
-                }
-
-                // 2. On iOS 18+, also dual-inject to modern .Posters.<Name>App container if applicable
-                var modernExt: String? = nil
-                if descItem.ext == "com.apple.WallpaperKit.CollectionsPoster" {
-                    modernExt = "com.apple.Posters.CollectionsPosterApp"
-                } else if descItem.ext == "com.apple.MercuryPoster" {
-                    modernExt = "com.apple.Posters.MercuryPosterApp"
-                }
-
-                if let modernExt = modernExt, majorVer >= 18 {
-                    for version in structureVersions {
-                        let modernParentDir = "\(storeRoot)/\(version)/Extensions/\(modernExt)/descriptors"
-                        try? injectDescriptorFolder(
-                            folderURL: descItem.url,
-                            targetParentDir: modernParentDir,
-                            destName: targetUUID,
-                            log: log
-                        )
+                    if useConfigurations {
+                        try addInstanceTemplates(templates, toConfigurationAt: "\(parentDir)/\(targetUUID)")
                     }
+                }
+
+                if useConfigurations {
+                    registrations.append(PosterRegistration(
+                        uuid: targetUUID,
+                        providerID: descItem.ext,
+                        roleID: Self.roleID(ofDescriptorAt: descItem.url)
+                    ))
                 }
             }
 
             progress(Double(itemIndex + 1) / (totalItems + 1))
         }
 
+        if useConfigurations {
+            for version in structureVersions {
+                let databasePath = "\(storeRoot)/\(version)/\(Self.dataStoreDatabaseName)"
+                try Self.registerPosters(registrations, inDatabaseAt: databasePath)
+                log(localized("  🗂 Registered %lld wallpaper(s) in %@", registrations.count, databasePath))
+            }
+        }
+
         if resetProtections {
             // Force a PosterBoard cache refresh and a file protections reset.
             log(localized("\n🔄 Forcing PosterBoard cache refresh and file protections reset…"))
-            let prefDict: [String: Any] = [
-                "PBF_RESET_FILE_PROTECTIONS": true,
-                "PBF_LOCALE_DID_CHANGE": true,
-                "PersistedPosterContainerBundleIdentifiers": [
-                    "com.apple.Posters.CollectionsPosterApp",
-                    "com.apple.WallpaperKit.CollectionsPoster",
-                    "com.apple.MercuryPoster",
-                    "com.apple.Posters.MercuryPosterApp",
-                    "com.apple.PhotosUIPrivate.PhotosPosterProvider"
-                ],
-                "CompletedPosterBundleIdentifierMigrations": [
-                    "com.apple.Posters.UnityPosterApp.ExtragalacticPoster",
-                    "com.apple.Posters.WeatherPosterApp.WeatherPoster",
-                    "com.apple.Posters.UnityPosterApp.Unity2025Poster",
-                    "com.apple.Posters.UnityPosterApp.UnityPosterExtension",
-                    "com.apple.Posters.UnityPosterApp.RhizomePoster",
-                    "com.apple.Posters.KaleidoscopePosterApp.KaleidoscopePoster"
-                ]
-            ]
-            let plistData = try PropertyListSerialization.data(fromPropertyList: prefDict, format: .binary, options: 0)
-
             let containerPref = "\(normalizedContainer)/Library/Preferences/com.apple.PosterBoard.unprotectedUserDefaults.plist"
-            try HotdogFS.shared.write(containerPref, data: plistData)
+            try Self.stageFileProtectionReset(in: containerPref)
             log(localized("  Written %@", containerPref))
 
             // The system daemon looks the same preferences up in the global domain.
             let mobilePref = "\(HotdogFS.libraryRoot)/Preferences/com.apple.PosterBoard.unprotectedUserDefaults.plist"
-            try HotdogFS.shared.write(mobilePref, data: plistData)
+            try Self.stageFileProtectionReset(in: mobilePref)
             log(localized("  Written %@", mobilePref))
             log(localized("✅ PosterBoard preferences staged for reload"))
         }
 
         progress(1.0)
         log(localized("\n🎉 All wallpapers injected successfully! Open Lock Screen settings or long-press lockscreen to choose your new wallpaper."))
+    }
+
+    // MARK: - Duplicate Descriptors
+
+    /// The extension folder a descriptor is packaged for, and the folder
+    /// earlier versions wrote a second copy of it into.
+    static let mirroredExtensions: [(own: String, mirror: String)] = [
+        ("com.apple.WallpaperKit.CollectionsPoster", "com.apple.Posters.CollectionsPosterApp"),
+        ("com.apple.MercuryPoster", "com.apple.Posters.MercuryPosterApp"),
+    ]
+
+    static func normalizedContainerPath(_ containerPath: String) throws -> String {
+        var normalized = containerPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if normalized.hasSuffix("/") {
+            normalized = String(normalized.dropLast())
+        }
+        guard !normalized.isEmpty else {
+            throw NSError(
+                domain: "TendiesEngine",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: localized("PosterBoard Container path is required.")]
+            )
+        }
+        return normalized
+    }
+
+    /// Finds descriptors that exist twice under one structure version: once in
+    /// the extension folder they belong to and once in its mirror. Returns the
+    /// paths of the mirrored copies.
+    static func findDuplicateDescriptors(
+        in storeRoot: String,
+        list: (String) throws -> [HotdogEntry],
+        isDirectory: (String) -> Bool,
+        mirroredExtensions: [(own: String, mirror: String)] = TendiesEngine.mirroredExtensions
+    ) throws -> [String] {
+        guard isDirectory(storeRoot) else { return [] }
+        let versions = try list(storeRoot)
+            .filter { $0.isDirectory && Int($0.name) != nil }
+            .map(\.name)
+        var duplicates: [String] = []
+        for version in versions {
+            for pair in mirroredExtensions {
+                let ownDir = "\(storeRoot)/\(version)/Extensions/\(pair.own)/descriptors"
+                let mirrorDir = "\(storeRoot)/\(version)/Extensions/\(pair.mirror)/descriptors"
+                guard isDirectory(ownDir), isDirectory(mirrorDir) else { continue }
+                let own = Set(try list(ownDir).filter(\.isDirectory).map(\.name))
+                for entry in try list(mirrorDir) where entry.isDirectory && own.contains(entry.name) {
+                    duplicates.append(entry.path)
+                }
+            }
+        }
+        return duplicates
+    }
+
+    /// Removes the second copies earlier versions wrote next to a descriptor,
+    /// so PosterBoard can load its data store again. Returns how many were
+    /// removed.
+    @discardableResult
+    public func removeDuplicateDescriptors(containerPath: String, log: @escaping (String) -> Void) throws -> Int {
+        let normalizedContainer = try Self.normalizedContainerPath(containerPath)
+        let storeRoot = "\(normalizedContainer)/Library/Application Support/PRBPosterExtensionDataStore"
+        log(localized("🔍 Looking for duplicate descriptors in %@", storeRoot))
+        let duplicates = try Self.findDuplicateDescriptors(
+            in: storeRoot,
+            list: { try HotdogFS.shared.list($0) },
+            isDirectory: { HotdogFS.shared.isDirectory($0) }
+        )
+        for path in duplicates {
+            try HotdogFS.shared.remove(path)
+            log(localized("  🗑 Removed %@", path))
+        }
+        if duplicates.isEmpty {
+            log(localized("✅ No duplicate descriptors found"))
+        } else {
+            log(localized("✅ Removed %lld duplicate descriptor(s)", duplicates.count))
+        }
+        return duplicates.count
+    }
+
+    // MARK: - User Configurations
+
+    /// The first iOS release that rebuilds the `descriptors` folders whenever
+    /// PosterBoard refreshes an extension, which discards injected wallpapers.
+    /// From there on a wallpaper only survives as something the user owns: a
+    /// configuration folder plus its rows in the data store's database.
+    static let configurationMinimumMajorVersion = 26
+
+    static let dataStoreDatabaseName = "PBFPosterExtensionDataStoreSQLiteDatabase.sqlite3"
+
+    static let defaultRoleID = "PRPosterRoleLockScreen"
+
+    /// The instance files every configuration carries. They are bundled with
+    /// the app so a wallpaper that was packaged without them still loads.
+    static let instanceTemplateNames = [
+        "com.apple.posterkit.provider.instance.quickActions.plist",
+        "com.apple.posterkit.provider.instance.renderingConfiguration.plist",
+        "com.apple.posterkit.provider.instance.titleStyleConfiguration.plist",
+    ]
+
+    /// A wallpaper the user owns: a configuration folder and the rows that
+    /// name it in the data store's database.
+    struct PosterRegistration: Equatable {
+        let uuid: String
+        let providerID: String
+        let roleID: String
+    }
+
+    enum SQLiteValue {
+        case integer(Int)
+        case text(String)
+    }
+
+    /// The role a descriptor plays, read from its role identifier file.
+    static func roleID(ofDescriptorAt url: URL) -> String {
+        let file = url.appendingPathComponent("com.apple.posterkit.role.identifier")
+        guard let content = try? String(contentsOf: file, encoding: .utf8) else {
+            return defaultRoleID
+        }
+        let role = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return role.isEmpty ? defaultRoleID : role
+    }
+
+    /// The instance files as they ship with the app.
+    static func instanceTemplates(in bundle: Bundle = .main) throws -> [(name: String, data: Data)] {
+        try instanceTemplateNames.map { name in
+            let base = (name as NSString).deletingPathExtension
+            let ext = (name as NSString).pathExtension
+            guard let url = bundle.url(forResource: base, withExtension: ext) else {
+                throw NSError(
+                    domain: "TendiesEngine",
+                    code: 4,
+                    userInfo: [NSLocalizedDescriptionKey: localized("Missing bundled file %@", name)]
+                )
+            }
+            return (name, try Data(contentsOf: url))
+        }
+    }
+
+    /// Puts the instance files into every version of a configuration that was
+    /// just copied into the data store.
+    private func addInstanceTemplates(_ templates: [(name: String, data: Data)], toConfigurationAt path: String) throws {
+        let versionsPath = "\(path)/versions"
+        guard HotdogFS.shared.isDirectory(versionsPath) else {
+            throw NSError(
+                domain: "TendiesEngine",
+                code: 6,
+                userInfo: [NSLocalizedDescriptionKey: localized("Configuration %@ has no versions folder", path)]
+            )
+        }
+        for version in try HotdogFS.shared.list(versionsPath) where version.isDirectory {
+            for template in templates {
+                try HotdogFS.shared.write("\(version.path)/\(template.name)", data: template.data)
+            }
+        }
+    }
+
+    private static func databaseError(path: String, message: String) -> NSError {
+        NSError(
+            domain: "TendiesEngine",
+            code: 5,
+            userInfo: [NSLocalizedDescriptionKey: localized("PosterBoard database %@: %@", path, message)]
+        )
+    }
+
+    /// Makes the posters the user's own wallpapers in the data store's SQLite
+    /// database, and leaves the last poster of each role as the selected one,
+    /// which is the wallpaper PosterBoard shows.
+    static func registerPosters(_ posters: [PosterRegistration], inDatabaseAt path: String) throws {
+        guard !posters.isEmpty else { return }
+
+        var database: OpaquePointer?
+        guard sqlite3_open_v2(path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
+            let message = database.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed"
+            sqlite3_close(database)
+            throw databaseError(path: path, message: message)
+        }
+        defer { sqlite3_close(database) }
+        sqlite3_busy_timeout(database, 5000)
+
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+        /// Runs one statement and returns the first column of its first row.
+        func run(_ sql: String, _ parameters: [SQLiteValue] = []) throws -> Int? {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK else {
+                throw databaseError(path: path, message: String(cString: sqlite3_errmsg(database)))
+            }
+            defer { sqlite3_finalize(statement) }
+            for (index, parameter) in parameters.enumerated() {
+                let position = Int32(index + 1)
+                switch parameter {
+                case .integer(let value):
+                    sqlite3_bind_int64(statement, position, sqlite3_int64(value))
+                case .text(let value):
+                    sqlite3_bind_text(statement, position, value, -1, transient)
+                }
+            }
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                return Int(sqlite3_column_int64(statement, 0))
+            case SQLITE_DONE:
+                return nil
+            default:
+                throw databaseError(path: path, message: String(cString: sqlite3_errmsg(database)))
+            }
+        }
+
+        try run("BEGIN IMMEDIATE")
+        do {
+            guard let sequence = try run("SELECT seq FROM sqlite_sequence WHERE name = 'poster'") else {
+                throw databaseError(path: path, message: "no poster sequence")
+            }
+            var nextPosterID = sequence
+            for poster in posters {
+                // PosterBoard keeps one selected poster per role.
+                try run("DELETE FROM posterAttributes WHERE roleId = ? AND attributeIdentifier = 'SELECTED' AND attributePayload = 1",
+                        [.text(poster.roleID)])
+                nextPosterID += 1
+                try run("INSERT INTO poster (posterId, UUID, providerId) VALUES (?, ?, ?)",
+                        [.integer(nextPosterID), .text(poster.uuid), .text(poster.providerID)])
+
+                let now = Date().timeIntervalSince1970
+                let usage = "{\"creationDate\":\(now),\"extensionAvailable\":true,\"attributeType\":\"PRPosterRoleAttributeTypeUsageMetadata\",\"lastActivatedDate\":\(now + 0.0001),\"lastSelectedDate\":\(now + 0.00001)}"
+                try run("INSERT INTO posterAttributes (posterUUID, roleId, attributeIdentifier, attributePayload) VALUES (?, ?, ?, ?)",
+                        [.text(poster.uuid), .text(poster.roleID), .text("SELECTED"), .text("1")])
+                try run("INSERT INTO posterAttributes (posterUUID, roleId, attributeIdentifier, attributePayload) VALUES (?, ?, ?, ?)",
+                        [.text(poster.uuid), .text(poster.roleID), .text("PRPosterRoleAttributeTypeUsageMetadata"), .text(usage)])
+
+                let highestSortKey = try run("SELECT MAX(roleSortKey) FROM posterRoleMembership WHERE roleId = ?",
+                                             [.text(poster.roleID)]) ?? nextPosterID
+                try run("INSERT INTO posterRoleMembership (posterUUID, roleId, roleSortKey) VALUES (?, ?, ?)",
+                        [.text(poster.uuid), .text(poster.roleID), .integer(highestSortKey + 1)])
+            }
+            try run("UPDATE sqlite_sequence SET seq = ? WHERE name = 'poster'", [.integer(nextPosterID)])
+            try run("COMMIT")
+        } catch {
+            try? run("ROLLBACK")
+            throw error
+        }
+    }
+
+    // MARK: - PosterBoard Preferences
+
+    /// The preferences file with `PBF_RESET_FILE_PROTECTIONS` set, leaving
+    /// every other key as the device has it. `existing` is the file's current
+    /// contents, or nil when the device has no such file yet.
+    static func preferencesBySettingFileProtectionReset(in existing: Data?, path: String) throws -> Data {
+        var preferences: [String: Any] = [:]
+        if let existing {
+            guard let plist = try PropertyListSerialization.propertyList(from: existing, options: [], format: nil) as? [String: Any] else {
+                throw NSError(
+                    domain: "TendiesEngine",
+                    code: 8,
+                    userInfo: [NSLocalizedDescriptionKey: localized("%@ is not a preferences dictionary", path)]
+                )
+            }
+            preferences = plist
+        }
+        preferences["PBF_RESET_FILE_PROTECTIONS"] = true
+        return try PropertyListSerialization.data(fromPropertyList: preferences, format: .binary, options: 0)
+    }
+
+    /// Sets `PBF_RESET_FILE_PROTECTIONS` in a PosterBoard preferences file on
+    /// the device.
+    static func stageFileProtectionReset(in path: String) throws {
+        let existing: Data?
+        if HotdogFS.shared.pathExists(path) {
+            guard HotdogFS.shared.isReadable(path) else {
+                throw NSError(
+                    domain: "TendiesEngine",
+                    code: 9,
+                    userInfo: [NSLocalizedDescriptionKey: localized("Cannot read %@", path)]
+                )
+            }
+            existing = try HotdogFS.shared.read(path)
+        } else {
+            existing = nil
+        }
+        try HotdogFS.shared.write(path, data: try preferencesBySettingFileProtectionReset(in: existing, path: path))
     }
 
     // MARK: - Plist Identifier Randomization (Matches Nugget implementation)
@@ -477,7 +759,13 @@ public final class TendiesEngine {
         log: @escaping (String) -> Void
     ) throws {
         log(localized("  📦 Injecting '%@' into %@…", destName, targetParentDir))
-        try HotdogFS.shared.copyTree(from: folderURL, to: "\(targetParentDir)/\(destName)")
+        try HotdogFS.shared.copyTree(from: folderURL, to: "\(targetParentDir)/\(destName)", skipping: Self.isArchiveLitter)
+    }
+
+    /// Entries an archive carries for the Mac that made it. They belong to no
+    /// descriptor, and PosterBoard reaps them from the data store anyway.
+    static func isArchiveLitter(_ name: String) -> Bool {
+        name == "__MACOSX" || name == ".DS_Store" || name.hasPrefix("._")
     }
 
     // MARK: - Find Descriptors With Targeted Extensions
@@ -598,7 +886,7 @@ public final class TendiesEngine {
             at: rootURL,
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
-        ) else { return [(ext: defaultExt, url: rootURL)] }
+        ) else { return [] }
 
         while let itemURL = enumerator.nextObject() as? URL {
             var isDir: ObjCBool = false
@@ -615,6 +903,6 @@ public final class TendiesEngine {
             }
         }
 
-        return results.isEmpty ? [(ext: defaultExt, url: rootURL)] : results
+        return results
     }
 }

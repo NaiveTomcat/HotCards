@@ -272,32 +272,50 @@ final class HotdogFS {
 
     /// Copies a local file or directory tree to `destination`, replacing what
     /// is already there. Intermediate directories of the destination are created.
-    func copyTree(from source: URL, to destination: String) throws {
+    /// - Parameter isSkipped: names left out at every level of the tree.
+    func copyTree(from source: URL, to destination: String, skipping isSkipped: (String) -> Bool = { _ in false }) throws {
         let target = Self.canonical(destination)
         try createDirectory(target)
         try withAccess(target, operation: localized("copying into")) {
-            let manager = FileManager.default
-            var isDir: ObjCBool = false
-            guard manager.fileExists(atPath: source.path, isDirectory: &isDir) else {
-                throw HotdogError.io(path: source.path, operation: localized("copying from"), code: ENOENT,
-                                     message: localized("source does not exist"))
-            }
-            let items: [String]
-            do {
-                items = isDir.boolValue ? try manager.contentsOfDirectory(atPath: source.path) : [source.lastPathComponent]
-            } catch {
-                throw Self.posixError(error, path: source.path, operation: localized("copying from"))
-            }
-            for item in items {
-                let from = isDir.boolValue ? source.appendingPathComponent(item) : source
-                let to = (target as NSString).appendingPathComponent(item)
-                if pathExists(to) {
-                    do {
-                        try manager.removeItem(atPath: to)
-                    } catch {
-                        throw Self.posixError(error, path: to, operation: localized("replacing"))
-                    }
+            try Self.copyTreeContents(from: source, to: target, skipping: isSkipped)
+        }
+    }
+
+    /// Copies a file, or the contents of a directory tree, into the existing
+    /// directory `target`, replacing what is already there.
+    static func copyTreeContents(from source: URL, to target: String, skipping isSkipped: (String) -> Bool) throws {
+        let manager = FileManager.default
+        var isDir: ObjCBool = false
+        guard manager.fileExists(atPath: source.path, isDirectory: &isDir) else {
+            throw HotdogError.io(path: source.path, operation: localized("copying from"), code: ENOENT,
+                                 message: localized("source does not exist"))
+        }
+        let items: [String]
+        do {
+            items = isDir.boolValue ? try manager.contentsOfDirectory(atPath: source.path) : [source.lastPathComponent]
+        } catch {
+            throw Self.posixError(error, path: source.path, operation: localized("copying from"))
+        }
+        for item in items where !isSkipped(item) {
+            let from = isDir.boolValue ? source.appendingPathComponent(item) : source
+            let to = (target as NSString).appendingPathComponent(item)
+            var status = stat()
+            if lstat(to, &status) == 0 {
+                do {
+                    try manager.removeItem(atPath: to)
+                } catch {
+                    throw Self.posixError(error, path: to, operation: localized("replacing"))
                 }
+            }
+            let type = (try? manager.attributesOfItem(atPath: from.path)[.type]) as? FileAttributeType
+            if isDir.boolValue && type == .typeDirectory {
+                do {
+                    try manager.createDirectory(atPath: to, withIntermediateDirectories: true)
+                } catch {
+                    throw Self.posixError(error, path: to, operation: localized("creating"))
+                }
+                try copyTreeContents(from: from, to: to, skipping: isSkipped)
+            } else {
                 do {
                     try manager.copyItem(atPath: from.path, toPath: to)
                 } catch {

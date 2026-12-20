@@ -23,6 +23,11 @@ struct TendiesView: View {
         !vm.tendieItems.isEmpty && vm.tendieItems.allSatisfy { $0.isSelected }
     }
 
+    private var isFlashing: Bool {
+        if case .running = vm.tendiesFlashPhase { return true }
+        return false
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -180,6 +185,29 @@ struct TendiesView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
+
+                        Button(role: .destructive) {
+                            Task {
+                                await vm.removeDuplicateWallpaperDescriptors()
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Spacer()
+                                Image(systemName: "trash")
+                                Text("Remove Duplicate Descriptors")
+                                Spacer()
+                            }
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .disabled(isFlashing)
+
+                        Text("Earlier versions wrote every wallpaper a second time, which makes PosterBoard crash when the wallpaper picker opens. This removes the second copies.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
                     }
                     .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
                 } footer: {

@@ -24,7 +24,10 @@
 ### PosterBoard 壁纸
 
 - 导入 `.tendies` 文件，解析描述符并生成预览。
-- 找到 `com.apple.PosterBoard` 的数据容器，把描述符写入设备上已有的每个结构版本目录。
+- 找到 `com.apple.PosterBoard` 的数据容器，把壁纸写入设备上已有的每个结构版本目录。
+- iOS 26 及以上写入扩展的 `configurations` 目录，补上三个实例配置文件，并在数据存储的 SQLite 数据库里登记为用户壁纸，最后写入的一张成为当前选中的壁纸。iOS 26 起 PosterBoard 刷新扩展时会清空 `descriptors` 目录里的外来文件。
+- iOS 25 及以下写入扩展的 `descriptors` 目录。
+- “Remove Duplicate Descriptors”删除早期版本写入的第二份描述符。同一个 UUID 出现两次时，PosterBoard 载入数据存储时会在 `+[PFPosterCollection postersByUUID:]` 里崩溃，壁纸选择界面打不开。
 - 写完后用 NeoSpring 触发 respring。
 
 ### 访问
@@ -76,12 +79,12 @@ xcodebuild -project HotCards.xcodeproj -scheme HotCards \
   -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO test
 ```
 
-29 个单元测试覆盖书签改写、`.passthm` 打包与读取、图像切片、`.tendies` 解析。
+51 个单元测试覆盖书签改写、`.passthm` 打包与读取、图像切片、`.tendies` 解析、重复描述符检测、数据库登记。
 
 ## 验证情况
 
-- 模拟器（iPhone 17，iOS 27.0）：29 个单元测试全部通过。
-- 真机（iPhone 17，iOS 27.2.1）：连接 Siri Shortcuts 服务成功，自动找到 FileProvider 载体，授权了 `Library/Passes/Cards`、`Library`、`Containers/Data/Application`、`Media`。
+- 模拟器（iPhone 17，iOS 27.0）：51 个单元测试全部通过。
+- 真机（iPhone 17，iOS 27.2.1）：连接 Siri Shortcuts 服务成功，自动找到 FileProvider 载体，授权了 `Library/Passes/Cards`、`Library`、`Containers/Data/Application`、`Media`；自动找到 PosterBoard 容器，写入壁纸后 PosterBoard 没有崩溃，壁纸选择界面可以打开。
 
 ## 许可证
 
