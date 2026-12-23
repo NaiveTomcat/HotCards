@@ -32,6 +32,7 @@ enum CardArtworkSaveError: LocalizedError {
     case artworkUnavailable
     case photoLibraryDenied
     case encodingFailed
+    case invalidPDF
     case saveFailed(String)
 
     var errorDescription: String? {
@@ -42,8 +43,80 @@ enum CardArtworkSaveError: LocalizedError {
             return localized("Photo Library access was denied. Enable Add Photos Only permission in Settings, or use Share / Save to Files.")
         case .encodingFailed:
             return localized("Failed to encode card artwork as PNG.")
+        case .invalidPDF:
+            return localized("Choose a readable, single-page PDF that opens without a password.")
         case .saveFailed(let detail):
             return localized("Failed to save card artwork: %@", detail)
+        }
+    }
+}
+
+// MARK: - Custom card artwork
+
+enum CardSkinSource {
+    case photo(UIImage)
+    case pdf(Data)
+
+    func prepare() throws -> (data: Data, isPDF: Bool, thumbnail: UIImage) {
+        switch self {
+        case .photo(let image):
+            guard let png = ImageEngine.prepareCardImage(from: image) else {
+                throw CardArtworkSaveError.encodingFailed
+            }
+            return (png, false, ImageEngine.normalizeAndDownsample(image, maxDimension: 512))
+        case .pdf(let data):
+            guard let thumbnail = ImageEngine.renderPDF(data, maxDimension: 512, asCard: true) else {
+                throw CardArtworkSaveError.invalidPDF
+            }
+            return (data, true, thumbnail)
+        }
+    }
+}
+
+/// A card has one source file. The PNG path is shared with earlier versions.
+struct CardSkinFiles {
+    let png: URL
+    let pdf: URL
+
+    init(for cardId: String) {
+        let safeId = cardId.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("WalletCards", isDirectory: true)
+            .appendingPathComponent("card_\(safeId)")
+        png = base.appendingPathExtension("png")
+        pdf = base.appendingPathExtension("pdf")
+    }
+
+    var source: URL? {
+        [pdf, png].first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    func load(maxDimension: CGFloat) -> (image: UIImage, originalPDF: Data?)? {
+        guard let url = source, let data = try? Data(contentsOf: url) else { return nil }
+        if url == pdf {
+            return ImageEngine.renderPDF(data, maxDimension: maxDimension, asCard: true).map { ($0, data) }
+        }
+        return ImageEngine.safeImageFromData(data, maxDimension: maxDimension).map { ($0, nil) }
+    }
+
+    func save(_ data: Data, isPDF: Bool) throws {
+        let (target, old) = isPDF ? (pdf, png) : (png, pdf)
+        let manager = FileManager.default
+        try manager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: target, options: .atomic)
+        if manager.fileExists(atPath: old.path) {
+            do {
+                try manager.removeItem(at: old)
+            } catch {
+                try? manager.removeItem(at: target)
+                throw error
+            }
+        }
+    }
+
+    func remove() {
+        for url in [png, pdf] {
+            try? FileManager.default.removeItem(at: url)
         }
     }
 }
@@ -195,10 +268,8 @@ final class CardArtworkStore: @unchecked Sendable {
     // MARK: - Synchronous Cache Reads (Zero-Flicker Scroll)
 
     func cachedThumbnail(cardId: String, hasCustomSkin: Bool) -> UIImage? {
-        if hasCustomSkin, let custom = thumbnailCache.object(forKey: customKey(cardId)) {
-            return custom
-        }
-        return thumbnailCache.object(forKey: installedKey(cardId))
+        // A custom cache miss must trigger a disk read, even if the original is cached.
+        thumbnailCache.object(forKey: hasCustomSkin ? customKey(cardId) : installedKey(cardId))
     }
 
     func cachedHasInstalledArtwork(cardId: String) -> Bool? {
@@ -255,10 +326,8 @@ final class CardArtworkStore: @unchecked Sendable {
                 if let cached = self.thumbnailCache.object(forKey: self.customKey(cardId)) {
                     return (cached, hasInstalled)
                 }
-                let path = AppViewModel.cardImagePath(for: cardId)
-                if let data = try? Data(contentsOf: path),
-                   !Task.isCancelled,
-                   let image = ImageEngine.safeImageFromData(data, maxDimension: 512) {
+                if let image = CardSkinFiles(for: cardId).load(maxDimension: 512)?.image,
+                   !Task.isCancelled {
                     self.thumbnailCache.setObject(image, forKey: self.customKey(cardId), cost: self.imageCost(image))
                     return (image, hasInstalled)
                 }

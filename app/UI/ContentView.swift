@@ -752,17 +752,7 @@ struct WalletCardsTab: View {
     @EnvironmentObject var vm: AppViewModel
     @State private var newHashText = ""
     @State private var showAddSheet = false
-    enum ActiveCardPicker: Identifiable {
-        case singleCard(String)
-        case bulkAll
-        var id: String {
-            switch self {
-            case .singleCard(let id): return id
-            case .bulkAll: return "bulk_all"
-            }
-        }
-    }
-    @State private var activePicker: ActiveCardPicker? = nil
+    @State private var activePicker: AppViewModel.CardSkinTarget?
     @State private var showSourceDialog: Bool = false
     @State private var isPhotosPickerPresented: Bool = false
     @State private var isDocumentPickerPresented: Bool = false
@@ -770,12 +760,11 @@ struct WalletCardsTab: View {
     private struct CropRequest: Identifiable {
         let id = UUID()
         let image: UIImage
-        let target: ActiveCardPicker
+        let target: AppViewModel.CardSkinTarget
     }
-    @State private var pendingCrop: CropRequest?
+    @State private var pendingFile: (data: Data?, isPDF: Bool)?
     @State private var cropRequest: CropRequest?
     @State private var photoLoadFailed = false
-    @State private var pendingLoadError = false
     @State private var cropAccepted = false
 
     var body: some View {
@@ -943,24 +932,20 @@ struct WalletCardsTab: View {
             .sheet(isPresented: $isPhotosPickerPresented, onDismiss: { activePicker = nil }) {
                 if let target = activePicker {
                     CardPhotoPicker { image in
-                        assignImage(image, to: target)
+                        Task { await vm.setCardSkin(.photo(image), for: target) }
                     }
                 }
             }
-            .sheet(isPresented: $isDocumentPickerPresented, onDismiss: presentPendingCrop) {
+            .sheet(isPresented: $isDocumentPickerPresented, onDismiss: importPickedFile) {
                 DocumentPickerView(allowedContentTypes: [
-                    .image, .png, .jpeg, .heic,
+                    .pdf, .image, .png, .jpeg, .heic,
                     UTType(filenameExtension: "webp") ?? .image,
                     UTType(filenameExtension: "tiff") ?? .image
                 ]) { url in
-                    guard let picker = activePicker else { return }
-                    if let data = try? Data(contentsOf: url),
-                       let image = ImageEngine.safeImageFromData(data, maxDimension: 2560) {
-                        pendingCrop = CropRequest(image: image, target: picker)
-                    } else {
-                        pendingLoadError = true
-                    }
-                    activePicker = nil
+                    // Read while the document picker's security scope is active.
+                    let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
+                    let isPDF = url.pathExtension.lowercased() == "pdf" || type?.conforms(to: .pdf) == true
+                    pendingFile = (try? Data(contentsOf: url, options: .mappedIfSafe), isPDF)
                 }
             }
             .sheet(item: $cropRequest, onDismiss: {
@@ -968,7 +953,7 @@ struct WalletCardsTab: View {
             }) { request in
                 CardPhotoCropView(image: request.image) { croppedImage in
                     cropAccepted = true
-                    assignImage(croppedImage, to: request.target)
+                    Task { await vm.setCardSkin(.photo(croppedImage), for: request.target) }
                     activePicker = nil
                 }
             }
@@ -978,26 +963,27 @@ struct WalletCardsTab: View {
                 Text("Choose another image or try downloading the photo to your iPhone first.")
             }
         }
+        .disabled(vm.isSavingCardArtwork || vm.cardFlashPhase == .running)
     }
 
-    private func assignImage(_ image: UIImage, to target: ActiveCardPicker) {
-        switch target {
-        case .singleCard(let cardId):
-            vm.setCardImage(for: cardId, image: image)
-        case .bulkAll:
-            vm.setSkinForAllCards(image: image)
+    private func importPickedFile() {
+        defer { pendingFile = nil }
+        guard let target = activePicker, let file = pendingFile else {
+            activePicker = nil
+            return
         }
-    }
-
-    private func presentPendingCrop() {
-        guard !isPhotosPickerPresented, !isDocumentPickerPresented else { return }
-        if let request = pendingCrop {
-            pendingCrop = nil
+        if file.isPDF {
+            activePicker = nil
+            guard let data = file.data else {
+                vm.errorMessage = CardArtworkSaveError.invalidPDF.localizedDescription
+                return
+            }
+            Task { await vm.setCardSkin(.pdf(data), for: target) }
+        } else if let data = file.data, let image = ImageEngine.safeImageFromData(data, maxDimension: 2560) {
             cropAccepted = false
-            activePicker = request.target
-            cropRequest = request
-        } else if pendingLoadError {
-            pendingLoadError = false
+            cropRequest = CropRequest(image: image, target: target)
+        } else {
+            activePicker = nil
             photoLoadFailed = true
         }
     }
