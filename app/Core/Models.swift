@@ -422,22 +422,26 @@ enum ImageEngine {
         return UIImage(data: data).map { normalizeAndDownsample($0, maxDimension: maxDimension) }
     }
 
-    /// Renders the first page of a PDF asset (such as Suica / transit card artwork)
-    /// into a crisp bitmap capped at `maxDimension` on the longest edge.
-    static func renderPDF(_ data: Data, maxDimension: CGFloat = 1536) -> UIImage? {
+    /// Official artwork uses the first page. Custom cards require one page and
+    /// draw it directly into the card bounds so even a narrow crop stays crisp.
+    static func renderPDF(_ data: Data, maxDimension: CGFloat = 1536, asCard: Bool = false) -> UIImage? {
         guard let provider = CGDataProvider(data: data as CFData),
               let document = CGPDFDocument(provider),
+              document.isUnlocked,
+              !asCard || document.numberOfPages == 1,
               let page = document.page(at: 1) else {
             return nil
         }
         let box = page.getBoxRect(.cropBox)
-        guard box.width > 0, box.height > 0 else { return nil }
-
-        let scale = maxDimension / max(box.width, box.height)
+        guard box.width > 0, box.height > 0, box.width.isFinite, box.height.isFinite else { return nil }
+        let pageSize = page.rotationAngle % 180 == 0 ? box.size : CGSize(width: box.height, height: box.width)
+        let size = asCard ? CGSize(width: 1536, height: 969) : pageSize
+        let scale = maxDimension / max(size.width, size.height)
         let targetSize = CGSize(
-            width: max(1, (box.width * scale).rounded()),
-            height: max(1, (box.height * scale).rounded())
+            width: max(1, (size.width * scale).rounded()),
+            height: max(1, (size.height * scale).rounded())
         )
+        let drawRect = asCard ? aspectFillRect(pageSize, in: targetSize) : CGRect(origin: .zero, size: targetSize)
 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
@@ -451,7 +455,7 @@ enum ImageEngine {
             cg.scaleBy(x: 1, y: -1)
             let transform = page.getDrawingTransform(
                 .cropBox,
-                rect: CGRect(origin: .zero, size: targetSize),
+                rect: drawRect,
                 rotate: 0,
                 preserveAspectRatio: true
             )
@@ -480,20 +484,22 @@ enum ImageEngine {
         }
     }
 
-    /// Resize image to specific size.
-    static func resizeImage(_ image: UIImage, targetSize: CGSize) -> Data? {
-        let imgSize = image.size
-        guard imgSize.width > 0, imgSize.height > 0 else { return nil }
+    private static func aspectFillRect(_ imgSize: CGSize, in targetSize: CGSize) -> CGRect {
         let scale = max(targetSize.width / imgSize.width, targetSize.height / imgSize.height)
         let scaledSize = CGSize(width: imgSize.width * scale, height: imgSize.height * scale)
         let origin = CGPoint(x: (targetSize.width - scaledSize.width) / 2,
                              y: (targetSize.height - scaledSize.height) / 2)
+        return CGRect(origin: origin, size: scaledSize)
+    }
 
+    /// Resize image to specific size.
+    static func resizeImage(_ image: UIImage, targetSize: CGSize) -> Data? {
+        guard image.size.width > 0, image.size.height > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1.0
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let out = renderer.image { _ in
-            image.draw(in: CGRect(origin: origin, size: scaledSize))
+            image.draw(in: aspectFillRect(image.size, in: targetSize))
         }
         return out.pngData()
     }
@@ -507,7 +513,7 @@ enum ImageEngine {
     /// Prepares all exact resolution files for Apple Wallet pass skins.
     /// Perfectly fits standard, Plus, Pro, and Pro Max screens.
     /// Emits cardBackgroundCombined, diffuse, background, and strip so all Apple Pay passes are covered.
-    static func prepareAllCardSkins(from image: UIImage) -> [String: Data] {
+    static func prepareAllCardSkins(from image: UIImage, originalPDF: Data? = nil) -> [String: Data] {
         let normalized = normalizeAndDownsample(image, maxDimension: 2560)
         var skins: [String: Data] = [:]
 
@@ -527,12 +533,15 @@ enum ImageEngine {
             skins["strip@2x.png"] = data2x
         }
 
-        // Vector PDF variants for Suica, Pasmo, ICOCA, and transit/transport passes
-        let pdfRect = CGRect(origin: .zero, size: CGSize(width: 1536, height: 969))
-        let pdfRenderer = UIGraphicsPDFRenderer(bounds: pdfRect)
-        let pdfData = pdfRenderer.pdfData { ctx in
-            ctx.beginPage()
-            normalized.draw(in: pdfRect)
+        let pdfData: Data
+        if let originalPDF {
+            pdfData = originalPDF
+        } else {
+            let pdfRect = CGRect(x: 0, y: 0, width: 1536, height: 969)
+            pdfData = UIGraphicsPDFRenderer(bounds: pdfRect).pdfData { ctx in
+                ctx.beginPage()
+                normalized.draw(in: pdfRect)
+            }
         }
         skins["cardBackgroundCombined.pdf"] = pdfData
         skins["background.pdf"] = pdfData

@@ -37,6 +37,65 @@ final class ImageEngineTests: XCTestCase {
         }
     }
 
+    func testPDFCardPreservesOriginalAndCenterFillsTransparentPNGs() throws {
+        let page = CGRect(x: 0, y: 0, width: 400, height: 100)
+        let pdf = UIGraphicsPDFRenderer(bounds: page).pdfData { ctx in
+            ctx.beginPage()
+            UIColor.red.setFill()
+            // The outer bands should be cropped away, leaving only the center stripe.
+            for x in [0, 190, 380] {
+                ctx.fill(CGRect(x: x, y: 0, width: 20, height: 100))
+            }
+        }
+        let image = try XCTUnwrap(ImageEngine.renderPDF(pdf, asCard: true))
+        let preview = try XCTUnwrap(ImageEngine.renderPDF(pdf, maxDimension: 512, asCard: true))
+        let skins = ImageEngine.prepareAllCardSkins(from: image, originalPDF: pdf)
+        XCTAssertEqual(skins.count, 11)
+        for name in ["cardBackgroundCombined.pdf", "background.pdf", "strip.pdf"] {
+            XCTAssertEqual(skins[name], pdf, name)
+        }
+        for (name, data) in skins where name.hasSuffix(".png") {
+            let size = name.hasSuffix("@3x.png") ? CGSize(width: 1536, height: 969) : CGSize(width: 1024, height: 646)
+            XCTAssertEqual(pixelSize(data), size, name)
+        }
+        XCTAssertEqual(preview.size, CGSize(width: 512, height: 323))
+        let png = try XCTUnwrap(skins["cardBackgroundCombined@3x.png"])
+        for bitmap in [preview, try XCTUnwrap(UIImage(data: png))] {
+            let cg = try XCTUnwrap(bitmap.cgImage)
+            let context = try XCTUnwrap(CGContext(data: nil, width: cg.width, height: 1, bitsPerComponent: 8,
+                                                  bytesPerRow: cg.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cg, in: CGRect(x: 0, y: -cg.height / 2, width: cg.width, height: cg.height))
+            let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            XCTAssertEqual(pixels[4 * (cg.width / 2) + 3], 255)
+            XCTAssertEqual(pixels[4 * (cg.width / 40) + 3], 0)
+            XCTAssertEqual(pixels[4 * (cg.width * 39 / 40) + 3], 0)
+        }
+    }
+
+    func testPDFCardRequiresOneReadablePage() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let multiPage = UIGraphicsPDFRenderer(bounds: bounds).pdfData { ctx in
+            ctx.beginPage()
+            ctx.beginPage()
+        }
+        XCTAssertNotNil(ImageEngine.renderPDF(multiPage), "Official artwork still uses the first page")
+        XCTAssertNil(ImageEngine.renderPDF(multiPage, asCard: true))
+        XCTAssertNil(ImageEngine.renderPDF(Data("%PDF-invalid".utf8), asCard: true))
+
+        let locked = NSMutableData()
+        let consumer = try XCTUnwrap(CGDataConsumer(data: locked))
+        var box = bounds
+        let options = [kCGPDFContextOwnerPassword: "owner", kCGPDFContextUserPassword: "test"] as CFDictionary
+        let pdf = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, options))
+        pdf.beginPDFPage(nil)
+        pdf.endPDFPage()
+        pdf.closePDF()
+        let provider = try XCTUnwrap(CGDataProvider(data: locked))
+        XCTAssertTrue(try XCTUnwrap(CGPDFDocument(provider)).isEncrypted)
+        XCTAssertNil(ImageEngine.renderPDF(locked as Data, asCard: true))
+    }
+
     func testPrimaryCardImage() throws {
         let data = try XCTUnwrap(ImageEngine.prepareCardImage(from: gradientImage(width: 800, height: 800)))
         XCTAssertEqual(pixelSize(data), CGSize(width: 1536, height: 969))

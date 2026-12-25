@@ -129,6 +129,108 @@ final class WalletCardUXTests: XCTestCase {
         XCTAssertEqual(vm.visibleCards.count, 2)
     }
 
+    // MARK: - Custom card import
+
+    @MainActor
+    func testPDFImportReplacesPhotoAndSurvivesReload() async throws {
+        let vm = AppViewModel(cards: [])
+        let suffix = UUID().uuidString
+        let id = "Test+\(suffix)"
+        let files = CardSkinFiles(for: id)
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "hotcards.cards")
+        defer {
+            defaults.set(saved, forKey: "hotcards.cards")
+            vm.clearCardImage(for: id)
+        }
+        defaults.set([id], forKey: "hotcards.cards")
+        vm.loadSavedCards()
+        let photo = try XCTUnwrap(UIImage(data: solidPNGData(width: 100, height: 60, color: .blue)))
+        await vm.setCardSkin(.photo(photo), for: .singleCard(id))
+        XCTAssertEqual(files.source?.lastPathComponent, "card_Test-\(suffix).png")
+        vm.loadSavedCards()
+        XCTAssertTrue(try XCTUnwrap(vm.cards.first).hasCustomSkin)
+
+        let pdf = samplePDFData(width: 600, height: 900)
+        vm.setCardSelected(id: id, selected: false)
+        await vm.setCardSkin(.pdf(pdf), for: .singleCard(id))
+        XCTAssertNil(vm.errorMessage)
+        XCTAssertTrue(vm.canFlashCards)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.png.path))
+        XCTAssertEqual(try Data(contentsOf: files.pdf), pdf)
+        let cached = CardArtworkStore.shared.cachedThumbnail(cardId: id, hasCustomSkin: true)
+        XCTAssertEqual(cached?.size, CGSize(width: 512, height: 323))
+
+        CardArtworkStore.shared.invalidateCustom(for: id)
+        vm.loadSavedCards()
+        XCTAssertTrue(vm.canFlashCards)
+        XCTAssertEqual(files.load(maxDimension: 512)?.image.size, cached?.size)
+        let source = try XCTUnwrap(files.load(maxDimension: 1536))
+        XCTAssertEqual(source.originalPDF, pdf)
+        XCTAssertEqual(source.image.size, CGSize(width: 1536, height: 969))
+
+        await vm.setCardSkin(.photo(photo), for: .singleCard(id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.pdf.path))
+        XCTAssertEqual(files.source, files.png)
+        XCTAssertNil(try XCTUnwrap(files.load(maxDimension: 1536)).originalPDF)
+        vm.clearCardImage(for: id)
+        XCTAssertNil(files.source)
+        XCTAssertFalse(vm.canFlashCards)
+    }
+
+    @MainActor
+    func testRejectedPDFKeepsPreviousArtwork() async throws {
+        let id = "Test\(UUID().uuidString)"
+        let vm = AppViewModel(cards: [CardItem(id: id)])
+        defer { vm.clearCardImage(for: id) }
+        let pdf = samplePDFData()
+        await vm.setCardSkin(.pdf(pdf), for: .singleCard(id))
+        let before = vm.cards
+        let multiPage = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 100, height: 100)).pdfData {
+            $0.beginPage()
+            $0.beginPage()
+        }
+        for invalid in [multiPage, Data("invalid".utf8)] {
+            vm.errorMessage = nil
+            await vm.setCardSkin(.pdf(invalid), for: .singleCard(id))
+            XCTAssertEqual(vm.errorMessage, CardArtworkSaveError.invalidPDF.localizedDescription)
+            XCTAssertEqual(vm.cards, before)
+            XCTAssertEqual(try Data(contentsOf: CardSkinFiles(for: id).pdf), pdf)
+            XCTAssertTrue(vm.canFlashCards)
+        }
+        vm.clearCardImage(for: id)
+        XCTAssertNil(CardSkinFiles(for: id).source)
+        XCTAssertFalse(vm.canFlashCards)
+    }
+
+    @MainActor
+    func testBulkPDFOnlyChangesVisibleSelectedCardsAndCleansUp() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["hotcards.cards", "hotcards.cardDisplayNames", "hotcards.cardPaymentNetworks", "hotcards.cardKinds"]
+        let saved = keys.map { ($0, defaults.object(forKey: $0)) }
+        let ids = (0..<4).map { _ in "Test\(UUID().uuidString)" }
+        let files = ids.map { CardSkinFiles(for: $0) }
+        defer {
+            files.forEach { $0.remove() }
+            for (key, value) in saved { defaults.set(value, forKey: key) }
+        }
+        let vm = AppViewModel(cards: [
+            CardItem(id: ids[0]), CardItem(id: ids[1]), CardItem(id: ids[2], isSelected: false),
+            CardItem(id: ids[3], kind: .pass, isSelected: true)
+        ])
+        let pdf = samplePDFData()
+        await vm.setCardSkin(.pdf(pdf), for: .bulkAll)
+        XCTAssertEqual(vm.cards.map(\.hasCustomSkin), [true, true, false, false])
+        for file in files.prefix(2) { XCTAssertEqual(try Data(contentsOf: file.pdf), pdf) }
+        for file in files.suffix(2) { XCTAssertNil(file.source) }
+
+        vm.deleteCard(id: ids[0])
+        XCTAssertNil(files[0].source)
+        XCTAssertNotNil(files[1].source)
+        vm.clearAllCards()
+        XCTAssertNil(files[1].source)
+    }
+
     // MARK: - PDF Rendering & Official Artwork Export
 
     func testRenderPDFProducesExpectedDimensions() throws {

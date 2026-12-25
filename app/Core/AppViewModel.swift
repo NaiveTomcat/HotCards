@@ -38,6 +38,7 @@ final class AppViewModel: ObservableObject {
     @Published var cardFilter: WalletCardFilter = .cards
     @Published var cardArtworkEpoch: Int = 0
     @Published var isExportingCardArtwork: Bool = false
+    @Published private(set) var isSavingCardArtwork = false
     @Published var cardFlashPhase: FlashPhase = .idle
     @Published var cardFlashProgress: Double = 0
     @Published var cardFlashLog: [String] = []
@@ -122,6 +123,11 @@ final class AppViewModel: ObservableObject {
     nonisolated static let passesCardsRoot = HotdogFS.libraryRoot + "/Passes/Cards"
 
     private let storageKeys = ["hotcards.cards"]
+
+    /// Isolated card model for tests, without scanning Documents or starting device services.
+    init(cards: [CardItem]) {
+        self.cards = cards
+    }
 
     init() {
         Self.shared = self
@@ -413,16 +419,6 @@ final class AppViewModel: ObservableObject {
         saveCards()
     }
 
-    nonisolated static func cardImagePath(for cardId: String) -> URL {
-        let safeId = cardId.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
-        let docDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let cardsDir = docDir.appendingPathComponent("WalletCards", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: cardsDir.path) {
-            try? FileManager.default.createDirectory(at: cardsDir, withIntermediateDirectories: true)
-        }
-        return cardsDir.appendingPathComponent("card_\(safeId).png")
-    }
-
     func loadSavedCards() {
         var foundHashes: [String] = []
         for key in storageKeys {
@@ -444,8 +440,7 @@ final class AppViewModel: ObservableObject {
 
         cards = unique.map { id in
             let kind = kinds[id].flatMap(WalletItemKind.init(rawValue:)) ?? .card
-            let path = Self.cardImagePath(for: id)
-            let hasCustomFile = FileManager.default.fileExists(atPath: path.path)
+            let hasCustomFile = CardSkinFiles(for: id).source != nil
             return CardItem(
                 id: id,
                 kind: kind,
@@ -460,8 +455,7 @@ final class AppViewModel: ObservableObject {
 
     func clearAllCards() {
         for card in cards {
-            let path = Self.cardImagePath(for: card.id)
-            try? FileManager.default.removeItem(at: path)
+            CardSkinFiles(for: card.id).remove()
         }
         cards.removeAll()
         CardArtworkStore.shared.invalidateAll()
@@ -494,12 +488,6 @@ final class AppViewModel: ObservableObject {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         cards[idx].displayName = trimmed.isEmpty ? nil : trimmed
         saveCards()
-    }
-
-    func setSkinForAllCards(image: UIImage) {
-        for card in visibleCards where card.isSelected {
-            setCardImage(for: card.id, image: image)
-        }
     }
 
     func selectAllCards(_ selected: Bool) {
@@ -540,8 +528,7 @@ final class AppViewModel: ObservableObject {
         saveCards()
         CardArtworkStore.shared.invalidateCustom(for: id)
         CardArtworkStore.shared.invalidateInstalled(for: id)
-        let path = Self.cardImagePath(for: id)
-        try? FileManager.default.removeItem(at: path)
+        CardSkinFiles(for: id).remove()
     }
 
     func clearCardImage(for cardId: String) {
@@ -552,26 +539,45 @@ final class AppViewModel: ObservableObject {
             cards[idx].customSkinRevision &+= 1
         }
         CardArtworkStore.shared.invalidateCustom(for: cardId)
-        let path = Self.cardImagePath(for: cardId)
-        try? FileManager.default.removeItem(at: path)
+        CardSkinFiles(for: cardId).remove()
     }
 
-    func setCardImage(for cardId: String, image: UIImage) {
-        guard let idx = cards.firstIndex(where: { $0.id == cardId }) else { return }
-        let actualId = cards[idx].id
-        // Cache a lightweight thumbnail immediately for snappy UI feedback.
-        let thumb = ImageEngine.normalizeAndDownsample(image, maxDimension: 512)
-        CardArtworkStore.shared.cacheCustomThumbnail(thumb, for: actualId)
-        cards[idx].hasCustomSkinFile = true
-        cards[idx].isSelected = true
-        cards[idx].customSkinRevision &+= 1
+    enum CardSkinTarget {
+        case singleCard(String)
+        case bulkAll
+    }
 
-        let path = Self.cardImagePath(for: actualId)
-        // Generate and persist the full-resolution PNG off the main thread.
-        Task.detached(priority: .userInitiated) {
-            if let data = ImageEngine.prepareCardImage(from: image) {
-                try? data.write(to: path, options: .atomic)
+    func setCardSkin(_ source: CardSkinSource, for target: CardSkinTarget) async {
+        guard !isSavingCardArtwork, cardFlashPhase != .running else { return }
+        let ids: [String]
+        switch target {
+        case .singleCard(let id):
+            guard cards.contains(where: { $0.id == id }) else { return }
+            ids = [id]
+        case .bulkAll:
+            ids = visibleCards.filter(\.isSelected).map(\.id)
+        }
+        guard !ids.isEmpty else { return }
+        isSavingCardArtwork = true
+        defer { isSavingCardArtwork = false }
+        do {
+            let prepared = try await Task.detached(priority: .userInitiated) {
+                try source.prepare()
+            }.value
+            for id in ids {
+                try await Task.detached(priority: .userInitiated) {
+                    try CardSkinFiles(for: id).save(prepared.data, isPDF: prepared.isPDF)
+                }.value
+                guard let idx = cards.firstIndex(where: { $0.id == id }) else { continue }
+                CardArtworkStore.shared.cacheCustomThumbnail(prepared.thumbnail, for: id)
+                cards[idx].hasCustomSkinFile = true
+                cards[idx].isSelected = true
+                cards[idx].customSkinRevision &+= 1
             }
+        } catch let error as CardArtworkSaveError {
+            errorMessage = error.localizedDescription
+        } catch {
+            errorMessage = CardArtworkSaveError.saveFailed(error.localizedDescription).localizedDescription
         }
     }
 
@@ -698,7 +704,7 @@ final class AppViewModel: ObservableObject {
     // MARK: - Card Flash
 
     var canFlashCards: Bool {
-        cardFlashPhase != .running &&
+        !isSavingCardArtwork && cardFlashPhase != .running &&
         cards.contains { $0.isSelected && $0.hasCustomSkin }
     }
 
@@ -724,20 +730,14 @@ final class AppViewModel: ObservableObject {
                     self.cardFlashProgress = Double(i) / total
                 }
 
-                // The full resolution source is loaded on demand.
-                let sourceImg: UIImage? = {
-                    if let d = card.customImageData, let img = UIImage(data: d) { return img }
-                    let p = Self.cardImagePath(for: cleanId)
-                    if let d = try? Data(contentsOf: p), let img = UIImage(data: d) { return img }
-                    return card.customImage ?? CardArtworkStore.shared.cachedThumbnail(cardId: cleanId, hasCustomSkin: true)
-                }()
-
-                guard let sourceImg = sourceImg else {
+                // A cached thumbnail cannot reproduce the original PDF.
+                let source = CardSkinFiles(for: cleanId).load(maxDimension: 1536)
+                guard let image = source?.image ?? card.customImage ?? card.customImageData.flatMap({ UIImage(data: $0) }) else {
                     await MainActor.run { self.cardFlashLog.append(localized("  ⚠️ No image for card %@", String(cleanId.prefix(8)))) }
                     continue
                 }
 
-                let allSkins = ImageEngine.prepareAllCardSkins(from: sourceImg)
+                let allSkins = ImageEngine.prepareAllCardSkins(from: image, originalPDF: source?.originalPDF)
                 guard !allSkins.isEmpty else {
                     await MainActor.run { self.cardFlashLog.append(localized("  ⚠️ Failed to generate card skins")) }
                     continue
